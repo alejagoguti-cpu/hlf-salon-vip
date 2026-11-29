@@ -1,0 +1,22 @@
+[
+  { "id": "laminate_floor_02", "name": "Roble natural", "tile": 1.5, "coat": 0.3 },
+  { "id": "wood_floor", "name": "Piso madera clara", "tile": 1.5, "coat": 0.25 },
+  { "id": "dark_wood", "name": "Madera oscura", "tile": 1.2, "coat": 0.3 },
+  { "id": "rosewood_veneer1", "name": "Chapilla palisandro", "tile": 1.0, "coat": 0.5 },
+  { "id": "kitchen_wood", "name": "Madera cocina", "tile": 1.0, "coat": 0.2 },
+  { "id": "marble_01", "name": "Mármol blanco", "tile": 1.2, "coat": 0.6 },
+  { "id": "granite_tile", "name": "Granito", "tile": 1.0, "coat": 0.4 },
+  { "id": "floor_tiles_06", "name": "Porcelanato", "tile": 1.2, "coat": 0.2 },
+  { "id": "fabric_pattern_07", "name": "Tela tejida", "tile": 0.5, "sheen": 0.8 },
+  { "id": "fabric_pattern_05", "name": "Tela lino", "tile": 0.5, "sheen": 0.8 },
+  { "id": "brown_leather", "name": "Cuero café", "tile": 0.6, "coat": 0.15 },
+  { "id": "leather_white", "name": "Cuero blanco", "tile": 0.6, "coat": 0.15 },
+  { "id": "leather_red_02", "name": "Cuero vino", "tile": 0.6, "coat": 0.15 },
+  { "id": "painted_plaster_wall", "name": "Estuco pintado", "tile": 2.0 },
+  { "id": "white_plaster_02", "name": "Pañete blanco", "tile": 2.0 },
+  { "id": "grey_plaster", "name": "Estuco gris", "tile": 2.0 },
+  { "id": "red_brick_03", "name": "Ladrillo rojo", "tile": 1.5 },
+  { "id": "brick_wall_001", "name": "Ladrillo claro", "tile": 1.5 },
+  { "id": "concrete_floor_02", "name": "Concreto", "tile": 2.0 },
+  { "id": "metal_plate", "name": "Metal", "tile": 1.0, "metal": 1 }
+]

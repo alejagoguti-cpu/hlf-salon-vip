@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>HLF · Salón VIP y Terraza</title>
+<meta name="description" content="Recorrido 3D del Salón VIP y Terraza del Hotel La Fontana con configurador de materiales.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Playfair+Display:wght@500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+  }
+}
+</script>
+</head>
+<body>
+  <canvas id="scene"></canvas>
+
+  <div id="loader">
+    <div class="loader-inner">
+      <p class="brand">Hotel La Fontana</p>
+      <h1>Salón VIP <span>&amp;</span> Terraza</h1>
+      <div class="bar"><i id="loadbar"></i></div>
+      <p id="loadtxt">Cargando modelo…</p>
+    </div>
+  </div>
+
+  <header id="top">
+    <div class="title">
+      <p class="brand">Hotel La Fontana</p>
+      <h2 id="spaceName">Salón VIP &amp; Terraza</h2>
+    </div>
+    <div class="modes">
+      <button id="modeTour" class="on" title="Recorrido guiado">Recorrido</button>
+      <button id="modeWalk" title="Caminar libre (W A S D / flechas)">Caminar</button>
+      <button id="modeEdit" title="Seleccionar y cambiar materiales">Materiales</button>
+      <button id="openGallery" title="Renders Arnold">Renders</button>
+    </div>
+  </header>
+
+  <nav id="tour">
+    <button id="prev" aria-label="Anterior">&#8592;</button>
+    <div id="dots"></div>
+    <button id="next" aria-label="Siguiente">&#8594;</button>
+  </nav>
+
+  <div id="walkHelp" hidden>Arrastra para mirar · <b>W A S D</b> o flechas para caminar · <b>Shift</b> más rápido</div>
+
+  <aside id="panel" hidden>
+    <div class="panel-head">
+      <div>
+        <p class="eyebrow">Material seleccionado</p>
+        <h3 id="matName">—</h3>
+        <p id="matInfo" class="muted"></p>
+      </div>
+      <button id="closePanel" aria-label="Cerrar">&times;</button>
+    </div>
+    <label class="check"><input type="checkbox" id="onlyThis"> Solo este objeto</label>
+    <p class="eyebrow">Biblioteca PBR</p>
+    <div id="library"></div>
+    <div class="sliders">
+      <label>Color <input type="color" id="tint" value="#ffffff"></label>
+      <label>Rugosidad <input type="range" id="rough" min="0" max="1" step="0.01"></label>
+      <label>Metálico <input type="range" id="metal" min="0" max="1" step="0.01"></label>
+      <label>Escala textura (m) <input type="range" id="tile" min="0.1" max="4" step="0.05" value="1"></label>
+    </div>
+    <div class="row">
+      <button id="resetMat">Restaurar original</button>
+      <button id="resetAll">Restaurar todo</button>
+    </div>
+  </aside>
+
+  <div id="gallery" hidden>
+    <button id="closeGallery" aria-label="Cerrar">&times;</button>
+    <div id="galleryGrid"></div>
+  </div>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>
