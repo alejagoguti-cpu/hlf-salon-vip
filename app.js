@@ -40,7 +40,7 @@ sun.shadow.bias = -0.0003;
 sun.shadow.normalBias = 0.02;
 const sc = sun.shadow.camera; sc.left = -22; sc.right = 22; sc.top = 22; sc.bottom = -22; sc.near = 1; sc.far = 120;
 scene.add(sun, sun.target);
-const hemi = new THREE.HemisphereLight(0xdfe8f5, 0x5a4636, 0.35);
+const hemi = new THREE.HemisphereLight(0xfff1e0, 0x1c1814, 0.35);
 scene.add(hemi);
 
 /* ---------- post ---------- */
@@ -89,6 +89,51 @@ const model = await new Promise((res, rej) => loader.load('model/salon.glb', (g)
 }, rej));
 scene.add(model);
 
+/* ---------- luz horneada (Cycles): irradiancia día/noche en UV2, independiente del color del material ---------- */
+let BAKED = null;
+try {
+  const lm = await fetch('data/lightmaps.json').then((r) => (r.ok ? r.json() : null));
+  if (lm) {
+    $('loadtxt').textContent = 'Cargando iluminación…';
+    const tl = new THREE.TextureLoader();
+    const load = (f) => new Promise((res) => tl.load('model/' + f, (t) => {
+      t.flipY = false; t.channel = 1; t.colorSpace = THREE.SRGBColorSpace;
+      t.anisotropy = 4; res(t);
+    }, undefined, () => res(null)));
+    BAKED = { groups: {}, mats: [] };
+    for (const [g, v] of Object.entries(lm.groups)) {
+      const [d, n] = await Promise.all([load(v.day.file), load(v.night.file)]);
+      BAKED.groups[g] = { day: { tex: d, k: Math.PI / v.day.scale }, night: { tex: n, k: Math.PI / v.night.scale } };
+    }
+    const cache = new Map();
+    model.traverse((o) => {
+      if (!o.isMesh || !o.geometry.attributes.uv1) return;
+      let g = o.userData.lm, p = o.parent;
+      while (!g && p) { g = p.userData && p.userData.lm; p = p.parent; }
+      if (!g || !BAKED.groups[g]) return;
+      const key = o.material.uuid + g;
+      if (!cache.has(key)) {
+        const src = o.material, m = src.clone();
+        m.userData = { ...src.userData, lmGroup: g };
+        src.userData.bakedClones = src.userData.bakedClones || [];
+        src.userData.bakedClones.push(m); m.userData.siblings = src.userData.bakedClones; // mismo material en interior y exterior
+        cache.set(key, m);
+      }
+      o.material = cache.get(key);
+      o.castShadow = false; o.receiveShadow = false;
+    });
+    BAKED.mats = [...cache.values()];
+  }
+} catch (e) { console.warn('Sin luz horneada', e); BAKED = null; }
+function applyBake(night) {
+  if (!BAKED) return;
+  for (const m of BAKED.mats) {
+    const b = BAKED.groups[m.userData.lmGroup][night ? 'night' : 'day'];
+    if (!b.tex) continue;
+    m.lightMap = b.tex; m.lightMapIntensity = b.k * (night ? 1.0 : 1.0); m.needsUpdate = true;
+  }
+}
+
 const pickables = [];
 const lampMats = new Set();
 const originals = new Map(); // mesh -> {material, uv}
@@ -98,8 +143,14 @@ model.traverse((o) => {
   const mats = Array.isArray(o.material) ? o.material : [o.material];
   for (const m of mats) {
     if (m.map) m.map.anisotropy = renderer.capabilities.getMaxAnisotropy();
+    m.side = THREE.DoubleSide; // SketchUp dibuja las caras por ambos lados (muros de una sola cara)
+    m.shadowSide = THREE.DoubleSide;
     if (m.transparent && m.opacity > 0.95 && !m.alphaMap) m.transparent = false;
-    if (/vidrio|glass/i.test(m.name)) { m.transparent = true; m.opacity = 0.18; m.roughness = 0.02; m.metalness = 0; m.envMapIntensity = 1.5; o.castShadow = false; }
+    if (/vidrio|glass/i.test(m.name)) {
+      o.castShadow = false; m.metalness = 0; m.roughness = 0.03; m.envMapIntensity = 1.6;
+      if (!MOBILE && m.isMeshPhysicalMaterial) { m.transmission = 1; m.ior = 1.52; m.thickness = 0.008; m.transparent = false; m.opacity = 1; m.specularIntensity = 1; m.color.set(0xf2f6f5); }
+      else { m.transparent = true; m.opacity = 0.16; }
+    }
     if (/luz/i.test(m.name) && !/corte/i.test(m.name)) { m.emissive = new THREE.Color(0xffd4a0); m.emissiveIntensity = 2; m.userData.isLamp = true; lampMats.add(m); o.castShadow = false; }
     if (/corte_luces/i.test(m.name)) { o.visible = false; }
     if (/arbol_hojas|leaves/i.test(m.name)) { m.alphaTest = 0.5; m.transparent = false; m.side = THREE.DoubleSide; }
@@ -188,9 +239,34 @@ canvas.addEventListener('pointerup', (e) => {
   dragging = false;
   if (dragMoved >= 6) return;
   const h = castAt(e.clientX, e.clientY);
-  if (isFloor(h) && mode !== 'edit') walkTo(h.point);
-  else if (h) pick(e);
+  if (mode === 'edit') { if (h) pick(e); return; }
+  if (isFloor(h)) { walkTo(h.point); return; }
+  // puertas, vidrios y paneles delgados: atravesar y caminar al piso del otro lado
+  const through = passThrough();
+  if (through) walkTo(through);
 });
+function passThrough() {
+  const hits = hoverRay.intersectObjects(pickables, false).filter((x) => x.object.visible);
+  for (let i = 0; i < hits.length; i++) {
+    const hx = hits[i];
+    if (isFloor(hx)) return hx.point;
+    if (hx.distance > 14) break;
+    // un panel es delgado si la siguiente superficie esta a menos de 12 cm (su otra cara)
+    const next = hits[i + 1];
+    const thin = /vidrio|glass/i.test(hx.object.material.name) || (next && next.distance - hx.distance < 0.12);
+    if (!thin) {
+      // muro grueso: caminar hasta 60 cm antes del muro, sobre el piso
+      const p = hx.point.clone().addScaledVector(hoverRay.ray.direction, -0.6);
+      p.y = camera.position.y - EYE;
+      return camera.position.distanceTo(p) > 0.5 ? p : null;
+    }
+    if (next && /vidrio|glass/i.test(hx.object.material.name) === false) i++; // saltar la otra cara
+  }
+  // sin piso a la vista: avanzar 2,5 m en esa direccion a la altura actual
+  const d = hoverRay.ray.direction.clone(); d.y = 0; d.normalize();
+  const p = camera.position.clone().addScaledVector(d, 2.5); p.y = camera.position.y - EYE;
+  return p;
+}
 function walkTo(p) {
   const to = new THREE.Vector3(p.x, p.y + EYE, p.z);
   tween = { t: 0, from: camera.position.clone(), to, y0: yaw, y1: yaw, p0: pitch, p1: pitch, dur: Math.min(2.2, 0.5 + camera.position.distanceTo(to) / 3) };
@@ -228,6 +304,7 @@ const fixturePts = [...fixtures.ceiling, ...fixtures.lamps].map((p) => new THREE
 const extPts = fixtures.exterior.map((p) => new THREE.Vector3(...p));
 let lastPoolPos = new THREE.Vector3(1e9, 0, 0);
 function updateNightPool(force) {
+  if (BAKED) return;
   if (!isNight) { nightPool.forEach((l) => (l.intensity = 0)); return; }
   if (!force && lastPoolPos.distanceTo(camera.position) < 1.2) return;
   lastPoolPos.copy(camera.position);
@@ -241,6 +318,20 @@ function updateNightPool(force) {
 }
 function setEnv(interior) {
   isInterior = interior;
+  if (BAKED) {
+    // la luz difusa (directa + rebotes + sombras) viene horneada; el entorno solo aporta reflejos
+    applyBake(isNight);
+    sun.intensity = 0; hemi.intensity = 0;
+    scene.background = isNight ? nightTex : skyTex;
+    scene.backgroundIntensity = isNight ? 0.5 : 1.0;
+    scene.environment = interior ? envInterior : (isNight ? envNight : envSky);
+    scene.environmentIntensity = isNight ? 0.12 : (interior ? 0.35 : 0.5);
+    renderer.toneMappingExposure = isNight ? 1.05 : 1.0;
+    lampMats.forEach((m) => (m.emissiveIntensity = isNight ? 4 : 1.5));
+    bloom.strength = isNight ? 0.35 : 0.18;
+    nightPool.forEach((l) => (l.intensity = 0));
+    return;
+  }
   if (isNight) {
     scene.background = nightTex; scene.backgroundIntensity = 0.6;
     scene.environment = interior ? envInterior : envNight;
@@ -252,9 +343,9 @@ function setEnv(interior) {
   } else {
     scene.background = skyTex; scene.backgroundIntensity = 1.0;
     scene.environment = interior ? envInterior : envSky;
-    scene.environmentIntensity = interior ? 0.9 : 1.0;
-    sun.intensity = 3.2; hemi.intensity = 0.35;
-    renderer.toneMappingExposure = interior ? 1.25 : 1.0;
+    scene.environmentIntensity = interior ? 0.16 : 0.7;
+    sun.intensity = 2.4; hemi.intensity = interior ? 0.9 : 0.2;
+    renderer.toneMappingExposure = interior ? 0.8 : 0.85;
     lampMats.forEach((m) => (m.emissiveIntensity = 2));
     bloom.strength = 0.25;
   }
@@ -325,7 +416,8 @@ function countUsers(mat) { let n = 0; for (const o of pickables) if (o.material 
 function targets() {
   if (!selected) return [];
   if ($('onlyThis').checked) return [selected.mesh];
-  return pickables.filter((o) => o.material === selected.material);
+  const set = new Set(selected.material.userData.siblings || [selected.material]);
+  return pickables.filter((o) => set.has(o.material));
 }
 function doFlash(mesh) {
   if (flash) clearTimeout(flash.t);
@@ -383,8 +475,21 @@ library.forEach((item) => {
   b.onclick = () => {
     const list = targets(); if (!list.length) return;
     const m = libMaterial(item);
-    for (const o of list) { boxUV(o); o.material = m; }
-    selected.material = m;
+    // conserva la luz horneada de cada pieza: el material nuevo solo cambia color/relieve/brillo
+    const byGroup = new Map();
+    for (const o of list) {
+      boxUV(o);
+      const g = o.material.userData.lmGroup;
+      let mg = byGroup.get(g);
+      if (!mg) {
+        mg = g ? m.clone() : m;
+        if (g) { mg.userData = { ...m.userData, lmGroup: g }; mg.lightMap = o.material.lightMap; mg.lightMapIntensity = o.material.lightMapIntensity; BAKED.mats.push(mg); }
+        byGroup.set(g, mg);
+      }
+      o.material = mg;
+    }
+    m.userData.siblings = [...byGroup.values()];
+    selected.material = list[0].material;
     $('tile').value = m.userData.tile; $('rough').value = 1; $('metal').value = m.metalness; $('tint').value = '#ffffff';
     $('matName').textContent = item.name;
     [...$('library').children].forEach((x) => x.classList.toggle('sel', x === b));
@@ -392,10 +497,7 @@ library.forEach((item) => {
   };
   $('library').appendChild(b);
 });
-$('rough').oninput = (e) => { if (selected) selected.material.roughness = +e.target.value; };
-$('metal').oninput = (e) => { if (selected) selected.material.metalness = +e.target.value; };
-$('tint').oninput = (e) => { if (selected) selected.material.color.set(e.target.value); };
-$('tile').oninput = (e) => { if (selected && selected.material.userData.libId) { selected.material.userData.tile = +e.target.value; setTile(selected.material, +e.target.value); } };
+const sibs = () => (selected ? (selected.material.userData.siblings || [selected.material]) : []);$('rough').oninput = (e) => sibs().forEach((m) => (m.roughness = +e.target.value));$('metal').oninput = (e) => sibs().forEach((m) => (m.metalness = +e.target.value));$('tint').oninput = (e) => sibs().forEach((m) => m.color.set(e.target.value));$('tile').oninput = (e) => sibs().forEach((m) => { if (m.userData.libId) { m.userData.tile = +e.target.value; setTile(m, +e.target.value); } });
 function restore(o) { const r = originals.get(o); o.material = r.material; if (r.uv) o.geometry.setAttribute('uv', r.uv.clone()); }
 $('resetMat').onclick = () => { if (!selected) return; const list = targets(); list.forEach(restore); selected.material = selected.mesh.material; $('matName').textContent = prettify(selected.material.name); };
 $('resetAll').onclick = () => { pickables.forEach(restore); if (selected) selected.material = selected.mesh.material; };
