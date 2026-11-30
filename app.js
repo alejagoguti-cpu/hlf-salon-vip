@@ -8,6 +8,8 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 
 const $ = (id) => document.getElementById(id);
+// Por ahora solo el interior del salón (?todo muestra también patio, terraza y entorno del hotel)
+const SOLO_INTERIOR = !new URLSearchParams(location.search).has('todo');
 const EYE = 1.6;
 // Perfil de rendimiento: móvil / equipos modestos usan un pipeline más liviano
 const MOBILE = matchMedia('(pointer: coarse)').matches || /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) || new URLSearchParams(location.search).has('movil');
@@ -68,12 +70,13 @@ composer.addPass(bloom);
 composer.addPass(new OutputPass());
 
 /* ---------- data ---------- */
-const [views, renders, library, fixtures] = await Promise.all([
+const [allViews, renders, library, fixtures] = await Promise.all([
   fetch('data/views.json').then(r => r.json()),
   fetch('data/renders.json').then(r => r.json()).catch(() => []),
   fetch('data/library.json').then(r => r.json()),
   fetch('data/lights.json').then(r => r.json()).catch(() => ({ ceiling: [], lamps: [], exterior: [] })),
 ]);
+const views = SOLO_INTERIOR ? allViews.filter((v) => v.interior) : allViews;
 
 /* ---------- environment ---------- */
 const rgbe = new RGBELoader();
@@ -158,6 +161,23 @@ function applyBake(night) {
   for (const o of BAKED.meshes) o.geometry.setAttribute('color', night ? o.userData.bakeNight : o.userData.bakeDay);
 }
 
+// Árboles de bola blanca del SketchUp (placeholder): se ocultan; en su lugar van los árboles reales (trees.json)
+try {
+  const spots = await fetch('data/trees.json').then((r) => r.json());
+  const bb = new THREE.Box3(), c = new THREE.Vector3(), s = new THREE.Vector3();
+  let ocultos = 0;
+  model.updateMatrixWorld(true);
+  model.traverse((o) => {
+    if (!o.isMesh) return;
+    const name = (o.material && o.material.name) || '';
+    if (!/frontcolor|^_?$|^_1$|backcolor/i.test(name)) return;
+    bb.setFromObject(o); bb.getCenter(c); bb.getSize(s);
+    if (s.y < 1.8 || s.y > 3.6 || s.x > 2.6 || s.z > 2.6) return;
+    if (spots.some((t) => Math.hypot(t.p[0] - c.x, t.p[2] - c.z) < 1.2)) { o.visible = false; ocultos++; }
+  });
+  console.log('bolas blancas ocultas', ocultos);
+} catch (e) { console.warn(e); }
+
 const pickables = [];
 const lampMats = new Set();
 const originals = new Map(); // mesh -> {material, uv}
@@ -176,7 +196,7 @@ model.traverse((o) => {
       else { m.transparent = true; m.opacity = 0.14; m.depthWrite = false; if (m.isMeshPhysicalMaterial) { m.transmission = 0; m.clearcoat = 1; m.clearcoatRoughness = 0.02; } }
     }
     if (/luz/i.test(m.name) && !/corte/i.test(m.name)) { m.emissive = new THREE.Color(0xffd4a0); m.emissiveIntensity = 2; m.userData.isLamp = true; lampMats.add(m); o.castShadow = false; }
-    if (/corte_luces/i.test(m.name)) { o.visible = false; }
+    if (/corte[_ ]luces/i.test(m.name)) { o.visible = false; }
     if (/arbol_hojas|leaves/i.test(m.name)) { m.alphaTest = 0.5; m.transparent = false; m.side = THREE.DoubleSide; }
   }
   originals.set(o, { material: o.material, uv: o.geometry.attributes.uv ? o.geometry.attributes.uv.clone() : null });
@@ -203,8 +223,8 @@ function clipMat(m) {
 }
 const patio = new THREE.Mesh(new THREE.PlaneGeometry(160, 160), new THREE.MeshStandardMaterial({ color: 0x9a948c, roughness: 0.92 }));
 patio.rotation.x = -Math.PI / 2; patio.position.set(13, -0.33, 20); patio.receiveShadow = true;
-scene.add(patio);
-['env/hotel_fachadas.glb', 'env/hotel_cubiertas.glb', 'env/hotel_plazoleta.glb'].forEach((f) => {
+if (!SOLO_INTERIOR) scene.add(patio);
+(SOLO_INTERIOR ? [] : ['env/hotel_fachadas.glb', 'env/hotel_cubiertas.glb', 'env/hotel_plazoleta.glb']).forEach((f) => {
   loader.load(f, (g) => {
     const root = g.scene;
     root.traverse((o) => {
@@ -219,7 +239,7 @@ scene.add(patio);
 
 $('loadtxt').textContent = 'Cargando árboles…';
 // Árboles reales (Poly Haven island_tree_02) en las 40 materas de la terraza: geometría compartida
-try {
+if (!SOLO_INTERIOR) try {
   const [tree, spots] = await Promise.all([
     new Promise((res, rej) => loader.load('model/arbol.glb', (g) => res(g.scene), undefined, rej)),
     fetch('data/trees.json').then((r) => r.json()),
@@ -830,7 +850,7 @@ function applyHQ() {
 }
 applyHQ();
 // cielo: en SketchUp se ve gris oscuro (cara volteada con el reverso gris del estilo), como en las vistas de la autora
-for (const o of pickables) if (/pintura_sobre_las_nubes/i.test(o.material.name)) { o.material.color.set(0x4b4947); o.material.roughness = 0.9; }
+for (const o of pickables) if (/pintura[_ ]sobre[_ ]las[_ ]nubes/i.test(o.material.name)) { o.material.color.set(0x4b4947); o.material.roughness = 0.9; }
 // superficies mate (pinturas, cielos, telas, maderas sin barniz): sin brillo de espejo
 for (const o of pickables) {
   const m = o.material;
