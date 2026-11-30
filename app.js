@@ -89,49 +89,51 @@ const model = await new Promise((res, rej) => loader.load('model/salon.glb', (g)
 }, rej));
 scene.add(model);
 
-/* ---------- luz horneada (Cycles): irradiancia día/noche en UV2, independiente del color del material ---------- */
+/* ---------- luz horneada (Cycles) en colores de vértice: COLOR_0 = día, COLOR_1 = noche ----------
+   La parte difusa (sol, cielo, luminarias, rebotes y sombras suaves) viene del horneado y se multiplica por el
+   color/textura del material; los reflejos (especular) siguen en tiempo real. Al cambiar un material la luz se conserva. */
 let BAKED = null;
+const bakeK = { value: 1 };
 try {
-  const lm = await fetch('data/lightmaps.json').then((r) => (r.ok ? r.json() : null));
-  if (lm) {
-    $('loadtxt').textContent = 'Cargando iluminación…';
-    const tl = new THREE.TextureLoader();
-    const load = (f) => new Promise((res) => tl.load('model/' + f, (t) => {
-      t.flipY = false; t.channel = 1; t.colorSpace = THREE.SRGBColorSpace;
-      t.anisotropy = 4; res(t);
-    }, undefined, () => res(null)));
-    BAKED = { groups: {}, mats: [] };
-    for (const [g, v] of Object.entries(lm.groups)) {
-      const [d, n] = await Promise.all([load(v.day.file), load(v.night.file)]);
-      BAKED.groups[g] = { day: { tex: d, k: Math.PI / v.day.scale }, night: { tex: n, k: Math.PI / v.night.scale } };
-    }
-    const cache = new Map();
+  const meta = await fetch('data/luz.json').then((r) => (r.ok ? r.json() : null));
+  if (meta) {
+    BAKED = { meta, meshes: [], mats: new Set() };
     model.traverse((o) => {
-      if (!o.isMesh || !o.geometry.attributes.uv1) return;
-      let g = o.userData.lm, p = o.parent;
-      while (!g && p) { g = p.userData && p.userData.lm; p = p.parent; }
-      if (!g || !BAKED.groups[g]) return;
-      const key = o.material.uuid + g;
-      if (!cache.has(key)) {
-        const src = o.material, m = src.clone();
-        m.userData = { ...src.userData, lmGroup: g };
-        src.userData.bakedClones = src.userData.bakedClones || [];
-        src.userData.bakedClones.push(m); m.userData.siblings = src.userData.bakedClones; // mismo material en interior y exterior
-        cache.set(key, m);
-      }
-      o.material = cache.get(key);
+      const g = o.isMesh && o.geometry;
+      if (!g || !g.attributes.color || !g.attributes.color_1) return;
+      o.userData.bakeDay = g.attributes.color;
+      o.userData.bakeNight = g.attributes.color_1;
+      g.deleteAttribute('color_1');
       o.castShadow = false; o.receiveShadow = false;
+      BAKED.meshes.push(o);
     });
-    BAKED.mats = [...cache.values()];
+    if (!BAKED.meshes.length) BAKED = null;
   }
 } catch (e) { console.warn('Sin luz horneada', e); BAKED = null; }
+function bakeify(m) {
+  if (!BAKED || m.userData.baked || /vidrio|glass/i.test(m.name)) return m;
+  m.userData.baked = true;
+  m.vertexColors = true;
+  m.onBeforeCompile = (sh) => {
+    sh.uniforms.uBakeK = bakeK;
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', '#include <common>\nuniform float uBakeK;')
+      .replace('#include <color_fragment>', '')
+      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n#ifdef USE_COLOR\n  totalEmissiveRadiance += diffuseColor.rgb * pow(vColor.rgb, vec3(2.2)) * uBakeK;\n#endif')
+      .replace('vec3 totalDiffuse = reflectedLight.directDiffuse + reflectedLight.indirectDiffuse;', 'vec3 totalDiffuse = vec3(0.0);');
+  };
+  m.customProgramCacheKey = () => 'baked';
+  m.needsUpdate = true;
+  BAKED.mats.add(m);
+  return m;
+}
+if (BAKED) for (const o of BAKED.meshes) {
+  if (Array.isArray(o.material)) o.material.forEach(bakeify); else bakeify(o.material);
+}
 function applyBake(night) {
   if (!BAKED) return;
-  for (const m of BAKED.mats) {
-    const b = BAKED.groups[m.userData.lmGroup][night ? 'night' : 'day'];
-    if (!b.tex) continue;
-    m.lightMap = b.tex; m.lightMapIntensity = b.k * (night ? 1.0 : 1.0); m.needsUpdate = true;
-  }
+  bakeK.value = 1 / (night ? BAKED.meta.night : BAKED.meta.day);
+  for (const o of BAKED.meshes) o.geometry.setAttribute('color', night ? o.userData.bakeNight : o.userData.bakeDay);
 }
 
 const pickables = [];
@@ -514,19 +516,8 @@ library.forEach((item) => {
     const list = targets(); if (!list.length) return;
     const m = libMaterial(item);
     // conserva la luz horneada de cada pieza: el material nuevo solo cambia color/relieve/brillo
-    const byGroup = new Map();
-    for (const o of list) {
-      boxUV(o);
-      const g = o.material.userData.lmGroup;
-      let mg = byGroup.get(g);
-      if (!mg) {
-        mg = g ? m.clone() : m;
-        if (g) { mg.userData = { ...m.userData, lmGroup: g }; mg.lightMap = o.material.lightMap; mg.lightMapIntensity = o.material.lightMapIntensity; BAKED.mats.push(mg); }
-        byGroup.set(g, mg);
-      }
-      o.material = mg;
-    }
-    m.userData.siblings = [...byGroup.values()];
+    if (BAKED && list.some((o) => o.userData.bakeDay)) bakeify(m);
+    for (const o of list) { boxUV(o); o.material = m; }
     selected.material = list[0].material;
     $('tile').value = m.userData.tile; $('rough').value = 1; $('metal').value = m.metalness; $('tint').value = '#ffffff';
     $('matName').textContent = item.name;
@@ -641,6 +632,12 @@ function applyHQ() {
   }
 }
 applyHQ();
+// superficies mate (pinturas, cielos, telas, maderas sin barniz): sin brillo de espejo
+for (const o of pickables) {
+  const m = o.material;
+  if (/calacatta|neolith|travertino|marmol|dekton|porcelain|vidrio|glass|iron|steel|alumin|gold|brass|champagne|metal|luz/i.test(m.name)) continue;
+  if (m.roughness !== undefined) { m.roughness = Math.max(m.roughness, m.roughnessMap ? 0.85 : 0.7); m.metalness = 0; }
+}
 
 // piso del patio en piedra a escala real
 boxUVInto(patio, 'uv', 2.5);
