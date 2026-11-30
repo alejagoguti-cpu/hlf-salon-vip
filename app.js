@@ -364,9 +364,9 @@ function setEnv(interior) {
     scene.backgroundIntensity = isNight ? 0.5 : 1.0;
     scene.environment = interior ? envInterior : (isNight ? envNight : envSky);
     scene.environmentIntensity = isNight ? 0.12 : (interior ? 0.35 : 0.5);
-    renderer.toneMappingExposure = isNight ? 1.05 : 1.0;
-    lampMats.forEach((m) => (m.emissiveIntensity = isNight ? 4 : 1.5));
-    bloom.strength = isNight ? 0.35 : 0.18;
+    renderer.toneMappingExposure = isNight ? 0.5 : 0.95;
+    lampMats.forEach((m) => (m.emissiveIntensity = isNight ? 9 : 1.5));
+    bloom.strength = isNight ? 0.45 : 0.15;
     nightPool.forEach((l) => (l.intensity = 0));
     return;
   }
