@@ -12,7 +12,9 @@
 {
   "imports": {
     "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
-    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/",
+    "three/examples/jsm/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/",
+    "postprocessing": "https://cdn.jsdelivr.net/npm/postprocessing@6.36.4/build/index.js"
   }
 }
 </script>
@@ -35,9 +37,13 @@
       <h2 id="spaceName">Salón VIP &amp; Terraza</h2>
     </div>
     <div class="modes">
+      <div class="seg" role="group" aria-label="Hora">
+        <button id="dayBtn" class="on">☀ Día</button>
+        <button id="nightBtn">☾ Noche</button>
+      </div>
       <button id="modeTour" class="on" title="Recorrido guiado">Recorrido</button>
       <button id="modeWalk" title="Caminar libre (W A S D / flechas)">Caminar</button>
-      <button id="modeEdit" title="Seleccionar y cambiar materiales">Materiales</button>
+      <button id="modeEdit" title="Clic en una superficie para cambiar su material">Materiales</button>
       <button id="openGallery" title="Renders Arnold">Renders</button>
     </div>
   </header>
@@ -48,7 +54,8 @@
     <button id="next" aria-label="Siguiente">&#8594;</button>
   </nav>
 
-  <div id="walkHelp" hidden>Arrastra para mirar · <b>W A S D</b> o flechas para caminar · <b>Shift</b> más rápido</div>
+  <div id="walkHelp">Clic en el <b>círculo</b> del piso para caminar · Arrastra para mirar · Clic en una superficie para cambiar su material</div>
+  <div id="ring" aria-hidden="true"></div>
 
   <aside id="panel" hidden>
     <div class="panel-head">

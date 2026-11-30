@@ -45,6 +45,7 @@ let aoPass = null;
 try {
   const { N8AOPass } = await import('https://cdn.jsdelivr.net/npm/n8ao@1.9.4/dist/N8AO.js');
   aoPass = new N8AOPass(scene, camera, innerWidth, innerHeight);
+  aoPass.setDisplayMode && aoPass.setDisplayMode('Combined');
   aoPass.configuration.aoRadius = 0.6;
   aoPass.configuration.distanceFalloff = 0.5;
   aoPass.configuration.intensity = 2.2;
@@ -56,18 +57,20 @@ composer.addPass(bloom);
 composer.addPass(new OutputPass());
 
 /* ---------- data ---------- */
-const [views, renders, library] = await Promise.all([
+const [views, renders, library, fixtures] = await Promise.all([
   fetch('data/views.json').then(r => r.json()),
   fetch('data/renders.json').then(r => r.json()).catch(() => []),
   fetch('data/library.json').then(r => r.json()),
+  fetch('data/lights.json').then(r => r.json()).catch(() => ({ ceiling: [], lamps: [], exterior: [] })),
 ]);
 
 /* ---------- environment ---------- */
 const rgbe = new RGBELoader();
 const loadHDR = (url) => new Promise((res, rej) => rgbe.load(url, (t) => { t.mapping = THREE.EquirectangularReflectionMapping; res(t); }, undefined, rej));
-const [skyTex, intTex] = await Promise.all([loadHDR('lib/sky.hdr'), loadHDR('lib/interior.hdr')]);
+const [skyTex, intTex, nightTex] = await Promise.all([loadHDR('lib/sky.hdr'), loadHDR('lib/interior.hdr'), loadHDR('lib/night.hdr')]);
 envSky = pmrem.fromEquirectangular(skyTex).texture;
 envInterior = pmrem.fromEquirectangular(intTex).texture;
+const envNight = pmrem.fromEquirectangular(nightTex).texture;
 scene.background = skyTex;
 scene.backgroundIntensity = 1.0;
 scene.environment = envSky;
@@ -81,6 +84,7 @@ const model = await new Promise((res, rej) => loader.load('model/salon.glb', (g)
 scene.add(model);
 
 const pickables = [];
+const lampMats = new Set();
 const originals = new Map(); // mesh -> {material, uv}
 model.traverse((o) => {
   if (!o.isMesh) return;
@@ -90,13 +94,36 @@ model.traverse((o) => {
     if (m.map) m.map.anisotropy = renderer.capabilities.getMaxAnisotropy();
     if (m.transparent && m.opacity > 0.95 && !m.alphaMap) m.transparent = false;
     if (/vidrio|glass/i.test(m.name)) { m.transparent = true; m.opacity = 0.18; m.roughness = 0.02; m.metalness = 0; m.envMapIntensity = 1.5; o.castShadow = false; }
-    if (/luz/i.test(m.name) && !/corte/i.test(m.name)) { m.emissive = new THREE.Color(0xffd4a0); m.emissiveIntensity = 6; o.castShadow = false; }
+    if (/luz/i.test(m.name) && !/corte/i.test(m.name)) { m.emissive = new THREE.Color(0xffd4a0); m.emissiveIntensity = 2; m.userData.isLamp = true; lampMats.add(m); o.castShadow = false; }
     if (/corte_luces/i.test(m.name)) { o.visible = false; }
     if (/arbol_hojas|leaves/i.test(m.name)) { m.alphaTest = 0.5; m.transparent = false; m.side = THREE.DoubleSide; }
   }
   originals.set(o, { material: o.material, uv: o.geometry.attributes.uv ? o.geometry.attributes.uv.clone() : null });
   pickables.push(o);
 });
+
+// Árboles reales (Poly Haven island_tree_02) en las 40 materas de la terraza: geometría compartida
+try {
+  const [tree, spots] = await Promise.all([
+    new Promise((res, rej) => loader.load('model/arbol.glb', (g) => res(g.scene), undefined, rej)),
+    fetch('data/trees.json').then((r) => r.json()),
+  ]);
+  tree.traverse((o) => {
+    if (!o.isMesh) return;
+    o.castShadow = true; o.receiveShadow = true;
+    const m = o.material;
+    if (m.map || m.alphaMap) { m.alphaTest = 0.45; m.transparent = false; }
+    m.side = THREE.DoubleSide;
+  });
+  spots.forEach((t, i) => {
+    const g = new THREE.Group();
+    g.add(tree.clone(true));
+    g.position.set(...t.p);
+    g.scale.set(Math.abs(t.s[0]), Math.abs(t.s[1]), Math.abs(t.s[2]));
+    g.rotation.y = (i * 2.399963) % (Math.PI * 2); // giro variado, siempre vertical
+    scene.add(g);
+  });
+} catch (e) { console.warn('Árboles no cargados', e); }
 
 const box = new THREE.Box3().setFromObject(model);
 sun.position.set(box.min.x - 15, 28, box.max.z + 18);
@@ -110,16 +137,59 @@ const keys = new Set();
 let mode = 'tour';
 let dragging = false, dragMoved = 0, lastX = 0, lastY = 0;
 
+const hoverRay = new THREE.Raycaster();
+const ndc = new THREE.Vector2();
+let floorHit = null, hoverT = 0;
+function castAt(cx, cy) {
+  const r = canvas.getBoundingClientRect();
+  ndc.set(((cx - r.left) / r.width) * 2 - 1, -((cy - r.top) / r.height) * 2 + 1);
+  hoverRay.setFromCamera(ndc, camera);
+  return hoverRay.intersectObjects(pickables, false).find((h) => h.object.visible && !/vidrio|glass/i.test(h.object.material.name));
+}
+function isFloor(h) {
+  if (!h || !h.face) return false;
+  const n = h.face.normal.clone().transformDirection(h.object.matrixWorld);
+  return n.y > 0.8 && h.point.y < camera.position.y - 0.6 && h.distance < 25;
+}
+function updateRing(cx, cy) {
+  const h = castAt(cx, cy);
+  const ring = $('ring');
+  if (isFloor(h) && mode !== 'edit') {
+    floorHit = h.point.clone();
+    const s = THREE.MathUtils.clamp(3.2 / h.distance, 0.35, 1.6);
+    ring.style.transform = `translate(${cx}px, ${cy}px) scale(${s}, ${s * 0.45})`;
+    ring.classList.add('on'); canvas.style.cursor = 'none';
+  } else {
+    floorHit = null; ring.classList.remove('on');
+    canvas.style.cursor = h ? 'pointer' : 'grab';
+  }
+}
 canvas.addEventListener('pointerdown', (e) => { dragging = true; dragMoved = 0; lastX = e.clientX; lastY = e.clientY; canvas.setPointerCapture(e.pointerId); });
 canvas.addEventListener('pointermove', (e) => {
-  if (!dragging) return;
+  if (!dragging) {
+    const now = performance.now();
+    if (now - hoverT > 40) { hoverT = now; updateRing(e.clientX, e.clientY); }
+    return;
+  }
   const dx = e.clientX - lastX, dy = e.clientY - lastY; lastX = e.clientX; lastY = e.clientY;
   dragMoved += Math.abs(dx) + Math.abs(dy);
   yaw -= dx * 0.0035; pitch -= dy * 0.0035;
   pitch = Math.max(-1.2, Math.min(1.2, pitch));
   tween = null;
+  $('ring').classList.remove('on');
 });
-canvas.addEventListener('pointerup', (e) => { dragging = false; if (dragMoved < 6 && mode === 'edit') pick(e); });
+canvas.addEventListener('pointerup', (e) => {
+  dragging = false;
+  if (dragMoved >= 6) return;
+  const h = castAt(e.clientX, e.clientY);
+  if (isFloor(h) && mode !== 'edit') walkTo(h.point);
+  else if (h) pick(e);
+});
+function walkTo(p) {
+  const to = new THREE.Vector3(p.x, p.y + EYE, p.z);
+  tween = { t: 0, from: camera.position.clone(), to, y0: yaw, y1: yaw, p0: pitch, p1: pitch, dur: Math.min(2.2, 0.5 + camera.position.distanceTo(to) / 3) };
+  updateEnvByPosition(to);
+}
 addEventListener('keydown', (e) => { keys.add(e.code); if (mode === 'tour') { if (e.code === 'ArrowRight') go(cur + 1); if (e.code === 'ArrowLeft') go(cur - 1); } });
 addEventListener('keyup', (e) => keys.delete(e.code));
 
@@ -141,11 +211,61 @@ function go(i, instant = false) {
   [...$('dots').children].forEach((b, k) => b.classList.toggle('on', k === cur));
   setEnv(v.interior);
 }
-function setEnv(interior) {
-  scene.environment = interior ? envInterior : envSky;
-  scene.environmentIntensity = interior ? 0.9 : 1.0;
-  renderer.toneMappingExposure = interior ? 1.25 : 1.0;
+/* ---------- día / noche ---------- */
+let isNight = false, isInterior = false;
+const nightPool = [];
+for (let i = 0; i < 14; i++) {
+  const l = new THREE.PointLight(0xffc98a, 0, 7, 2);
+  l.castShadow = false; scene.add(l); nightPool.push(l);
 }
+const fixturePts = [...fixtures.ceiling, ...fixtures.lamps].map((p) => new THREE.Vector3(...p));
+const extPts = fixtures.exterior.map((p) => new THREE.Vector3(...p));
+let lastPoolPos = new THREE.Vector3(1e9, 0, 0);
+function updateNightPool(force) {
+  if (!isNight) { nightPool.forEach((l) => (l.intensity = 0)); return; }
+  if (!force && lastPoolPos.distanceTo(camera.position) < 1.2) return;
+  lastPoolPos.copy(camera.position);
+  const pts = (isInterior ? fixturePts : extPts.concat(fixturePts)).slice().sort((a, b) => a.distanceToSquared(camera.position) - b.distanceToSquared(camera.position));
+  nightPool.forEach((l, i) => {
+    const p = pts[i];
+    if (!p) { l.intensity = 0; return; }
+    l.position.copy(p); l.position.y -= 0.12;
+    l.intensity = isInterior ? 2.2 : 1.6;
+  });
+}
+function setEnv(interior) {
+  isInterior = interior;
+  if (isNight) {
+    scene.background = nightTex; scene.backgroundIntensity = 0.6;
+    scene.environment = interior ? envInterior : envNight;
+    scene.environmentIntensity = interior ? 0.18 : 0.35;
+    sun.intensity = 0; hemi.intensity = 0.04;
+    renderer.toneMappingExposure = interior ? 0.95 : 1.2;
+    lampMats.forEach((m) => (m.emissiveIntensity = 3.5));
+    bloom.strength = 0.3;
+  } else {
+    scene.background = skyTex; scene.backgroundIntensity = 1.0;
+    scene.environment = interior ? envInterior : envSky;
+    scene.environmentIntensity = interior ? 0.9 : 1.0;
+    sun.intensity = 3.2; hemi.intensity = 0.35;
+    renderer.toneMappingExposure = interior ? 1.25 : 1.0;
+    lampMats.forEach((m) => (m.emissiveIntensity = 2));
+    bloom.strength = 0.25;
+  }
+  updateNightPool(true);
+}
+function updateEnvByPosition(p) {
+  // interior = bajo el cielo del salón (z negativo en el modelo, y < 2.45 m)
+  const inside = p.z < -0.15 && p.y < 2.45;
+  if (inside !== isInterior) setEnv(inside);
+}
+function setNight(n) {
+  isNight = n;
+  $('dayBtn').classList.toggle('on', !n); $('nightBtn').classList.toggle('on', n);
+  setEnv(isInterior);
+}
+$('dayBtn').onclick = () => setNight(false);
+$('nightBtn').onclick = () => setNight(true);
 views.forEach((v, k) => {
   const b = document.createElement('button');
   b.innerHTML = `${k + 1}<span class="lbl"> · ${v.short}</span>`;
@@ -154,14 +274,19 @@ views.forEach((v, k) => {
 });
 $('prev').onclick = () => { setMode('tour'); go(cur - 1); };
 $('next').onclick = () => { setMode('tour'); go(cur + 1); };
-go(0, true);
+const qs = new URLSearchParams(location.search);
+go(Math.max(0, (+qs.get('v') || 1) - 1), true);
+if (qs.has('noche')) setNight(true);
 
 /* ---------- modes ---------- */
 function setMode(m) {
   mode = m;
   ['modeTour', 'modeWalk', 'modeEdit'].forEach((id) => $(id).classList.toggle('on', id === 'mode' + m[0].toUpperCase() + m.slice(1)));
-  $('walkHelp').hidden = m !== 'walk';
-  $('panel').hidden = m !== 'edit' || !selected;
+  $('walkHelp').innerHTML = m === 'walk'
+    ? '<b>W A S D</b> o flechas para caminar · <b>Shift</b> más rápido · Arrastra para mirar'
+    : m === 'edit' ? 'Clic en una superficie para elegir su material'
+    : 'Clic en el <b>círculo</b> del piso para caminar · Arrastra para mirar · Clic en una superficie para cambiar su material';
+  if (m === 'edit') $('panel').hidden = !selected;
   canvas.style.cursor = m === 'edit' ? 'crosshair' : 'grab';
 }
 $('modeTour').onclick = () => setMode('tour');
@@ -287,7 +412,7 @@ function ease(t) { return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) 
 renderer.setAnimationLoop(() => {
   const dt = Math.min(clock.getDelta(), 0.05);
   if (tween) {
-    tween.t = Math.min(1, tween.t + dt / 1.6);
+    tween.t = Math.min(1, tween.t + dt / (tween.dur || 1.6));
     const k = ease(tween.t);
     camera.position.lerpVectors(tween.from, tween.to, k);
     yaw = THREE.MathUtils.lerp(tween.y0, tween.y1, k);
@@ -301,7 +426,9 @@ renderer.setAnimationLoop(() => {
     if (keys.has('KeyS') || keys.has('ArrowDown')) camera.position.addScaledVector(fwd, -sp);
     if (keys.has('KeyD') || keys.has('ArrowRight')) camera.position.addScaledVector(right, sp);
     if (keys.has('KeyA') || keys.has('ArrowLeft')) camera.position.addScaledVector(right, -sp);
+    updateEnvByPosition(camera.position);
   }
+  updateNightPool(false);
   camera.rotation.set(pitch, yaw, 0);
   composer.render();
 });
