@@ -1,8 +1,107 @@
 [
-  {"name":"Terraza","short":"Terraza","interior":false,"pos":[6.4,1.55,3.3],"target":[18.5,2.1,-0.3]},
-  {"name":"Lounge","short":"Lounge","interior":true,"pos":[7.25,1.5,-0.5],"target":[4.3,0.9,-5.6]},
-  {"name":"Sala y bar","short":"Sala","interior":true,"pos":[7.9,1.55,-0.5],"target":[14.2,1.0,-5.8]},
-  {"name":"Restaurante","short":"Restaurante","interior":true,"pos":[15.2,1.55,-0.5],"target":[21.5,1.1,-6.2]},
-  {"name":"Sala de juntas","short":"Juntas","interior":true,"pos":[3.7,1.5,-7.05],"target":[1.5,0.85,-2.2]},
-  {"name":"Barra y pasillo","short":"Barra","interior":true,"pos":[22.3,1.5,-0.5],"target":[24.9,1.0,-6.5]}
+ {
+  "name": "Patio del hotel",
+  "short": "Patio",
+  "interior": false,
+  "pos": [
+   14,
+   5.5,
+   21
+  ],
+  "target": [
+   13,
+   1.6,
+   0
+  ]
+ },
+ {
+  "name": "Terraza",
+  "short": "Terraza",
+  "interior": false,
+  "pos": [
+   6.4,
+   1.55,
+   3.3
+  ],
+  "target": [
+   18.5,
+   2.1,
+   -0.3
+  ]
+ },
+ {
+  "name": "Lounge",
+  "short": "Lounge",
+  "interior": true,
+  "pos": [
+   7.25,
+   1.5,
+   -0.5
+  ],
+  "target": [
+   4.3,
+   0.9,
+   -5.6
+  ]
+ },
+ {
+  "name": "Sala y bar",
+  "short": "Sala",
+  "interior": true,
+  "pos": [
+   7.9,
+   1.55,
+   -0.5
+  ],
+  "target": [
+   14.2,
+   1,
+   -5.8
+  ]
+ },
+ {
+  "name": "Restaurante",
+  "short": "Restaurante",
+  "interior": true,
+  "pos": [
+   15.2,
+   1.55,
+   -0.5
+  ],
+  "target": [
+   21.5,
+   1.1,
+   -6.2
+  ]
+ },
+ {
+  "name": "Sala de juntas",
+  "short": "Juntas",
+  "interior": true,
+  "pos": [
+   3.7,
+   1.5,
+   -7.05
+  ],
+  "target": [
+   1.5,
+   0.85,
+   -2.2
+  ]
+ },
+ {
+  "name": "Barra y pasillo",
+  "short": "Barra",
+  "interior": true,
+  "pos": [
+   22.3,
+   1.5,
+   -0.5
+  ],
+  "target": [
+   24.9,
+   1,
+   -6.5
+  ]
+ }
 ]

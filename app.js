@@ -159,6 +159,41 @@ model.traverse((o) => {
   pickables.push(o);
 });
 
+// Entorno real: el salón está en la planta baja del ala oeste del Hotel La Fontana, abierto al patio interior.
+// Modelo del hotel en ENU (m) del visor HLF (fachadas, cubiertas con foto aérea, plazoleta) llevado al marco del salón.
+// Se carga en segundo plano para no retrasar la entrada al salón.
+const place = new THREE.Matrix4().compose(
+  new THREE.Vector3(-253.85, -0.3, -332.79),
+  new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), THREE.MathUtils.degToRad(102.6)),
+  new THREE.Vector3(1, 1, 1));
+const clipUniform = { value: new THREE.Vector4(-0.3, 27.5, -9.9, 0.25) }; // recorte del hotel dentro del volumen del salón
+function clipMat(m) {
+  m.onBeforeCompile = (sh) => {
+    sh.uniforms.uSalonBox = clipUniform;
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vSalonP;')
+      .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvSalonP = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vSalonP;\nuniform vec4 uSalonBox;')
+      .replace('void main() {', 'void main() {\n  if (vSalonP.x > uSalonBox.x && vSalonP.x < uSalonBox.y && vSalonP.z > uSalonBox.z && vSalonP.z < uSalonBox.w && vSalonP.y < 8.3) discard;');
+  };
+  m.needsUpdate = true;
+}
+const patio = new THREE.Mesh(new THREE.PlaneGeometry(160, 160), new THREE.MeshStandardMaterial({ color: 0x9a948c, roughness: 0.92 }));
+patio.rotation.x = -Math.PI / 2; patio.position.set(13, -0.33, 20); patio.receiveShadow = true;
+scene.add(patio);
+['env/hotel_fachadas.glb', 'env/hotel_cubiertas.glb', 'env/hotel_plazoleta.glb'].forEach((f) => {
+  loader.load(f, (g) => {
+    const root = g.scene;
+    root.traverse((o) => {
+      if (!o.isMesh) return;
+      o.material = o.material.clone(); clipMat(o.material);
+      o.castShadow = o.receiveShadow = true;
+    });
+    root.applyMatrix4(place.clone().invert());
+    scene.add(root);
+  }, undefined, (e) => console.warn('No cargó', f, e));
+});
+
+$('loadtxt').textContent = 'Cargando árboles…';
 // Árboles reales (Poly Haven island_tree_02) en las 40 materas de la terraza: geometría compartida
 try {
   const [tree, spots] = await Promise.all([
@@ -186,6 +221,7 @@ const box = new THREE.Box3().setFromObject(model);
 sun.position.set(box.min.x - 15, 28, box.max.z + 18);
 sun.target.position.copy(box.getCenter(new THREE.Vector3()));
 
+$('loadtxt').textContent = 'Listo';
 $('loader').classList.add('done');
 
 /* ---------- look / move controller ---------- */
@@ -374,6 +410,8 @@ $('next').onclick = () => { setMode('tour'); go(cur + 1); };
 const qs = new URLSearchParams(location.search);
 go(Math.max(0, (+qs.get('v') || 1) - 1), true);
 if (qs.has('noche')) setNight(true);
+// cámara libre para revisión: ?cam=x,y,z,tx,ty,tz
+if (qs.get('cam')) { const c = qs.get('cam').split(',').map(Number); const p = new THREE.Vector3(c[0], c[1], c[2]); const a = lookAngles(p, new THREE.Vector3(c[3], c[4], c[5])); camera.position.copy(p); yaw = yawT = a.yaw; pitch = pitchT = a.pitch; updateEnvByPosition(p); }
 
 /* ---------- modes ---------- */
 function setMode(m) {
@@ -555,6 +593,9 @@ function applyDetails() {
   }
 }
 applyDetails();
+// piso del patio en piedra a escala real
+boxUVInto(patio, 'uv', 2.5);
+patio.material.map = tex('lib/concrete_floor_02/diff.jpg', true).clone(); patio.material.normalMap = tex('lib/concrete_floor_02/nor.jpg').clone(); patio.material.roughnessMap = tex('lib/concrete_floor_02/rough.jpg').clone(); patio.material.needsUpdate = true;
 
 /* ---------- gallery ---------- */
 renders.forEach((r) => {
