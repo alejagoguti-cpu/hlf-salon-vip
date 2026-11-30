@@ -2,7 +2,11 @@
 <html lang="es">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=5">
+<meta name="theme-color" content="#001428">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <title>HLF · Salón VIP y Terraza</title>
 <meta name="description" content="Recorrido 3D del Salón VIP y Terraza del Hotel La Fontana con configurador de materiales.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -44,9 +48,10 @@
         <button id="nightBtn">☾ Noche</button>
       </div>
       <button id="modeTour" class="on" title="Recorrido guiado">Recorrido</button>
-      <button id="modeWalk" title="Caminar libre (W A S D / flechas)">Caminar</button>
+      <button id="modeWalk" title="Caminar libre">Caminar</button>
       <button id="modeEdit" title="Clic en una superficie para cambiar su material">Materiales</button>
       <button id="openGallery" title="Renders Arnold">Renders</button>
+      <button id="btnFullscreen" class="icon-btn" title="Pantalla completa" aria-label="Pantalla completa">⛶</button>
     </div>
   </header>
 
@@ -59,7 +64,14 @@
   <div id="walkHelp">Clic en el <b>círculo</b> del piso para caminar · Arrastra para mirar · Clic en una superficie para cambiar su material</div>
   <div id="ring" aria-hidden="true"></div>
 
+  <div id="joystickZone" hidden aria-hidden="true">
+    <div id="joystickBase">
+      <div id="joystickThumb"></div>
+    </div>
+  </div>
+
   <aside id="panel" hidden>
+    <div class="sheet-handle" aria-hidden="true"></div>
     <div class="panel-head">
       <div>
         <p class="eyebrow">Material seleccionado</p>

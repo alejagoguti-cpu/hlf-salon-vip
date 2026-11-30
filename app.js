@@ -12,22 +12,27 @@ const EYE = 1.6;
 // Perfil de rendimiento: móvil / equipos modestos usan un pipeline más liviano
 const MOBILE = matchMedia('(pointer: coarse)').matches || /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) || new URLSearchParams(location.search).has('movil');
 const PERF = MOBILE
-  ? { dpr: Math.min(devicePixelRatio, 1.5), shadow: 1024, ao: false, bloom: false, detail: false, pool: 6, aniso: 4 }
-  : { dpr: Math.min(devicePixelRatio, 1.5), shadow: 2048, ao: true, bloom: true, detail: false, pool: 14, aniso: 16 };
+  ? { dpr: Math.min(window.devicePixelRatio || 1, 1.35), shadow: 512, ao: false, bloom: false, detail: false, pool: 4, aniso: 2 }
+  : { dpr: Math.min(window.devicePixelRatio || 1, 1.5), shadow: 2048, ao: true, bloom: true, detail: false, pool: 14, aniso: 16 };
 
 /* ---------- renderer ---------- */
 const canvas = $('scene');
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: !MOBILE, powerPreference: 'high-performance', logarithmicDepthBuffer: true });
+const renderer = new THREE.WebGLRenderer({
+  canvas,
+  antialias: !MOBILE,
+  powerPreference: 'high-performance',
+  logarithmicDepthBuffer: !MOBILE
+});
 renderer.setPixelRatio(PERF.dpr);
 renderer.setSize(innerWidth, innerHeight);
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.0;
-renderer.shadowMap.enabled = true;
+renderer.shadowMap.enabled = !MOBILE;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
 const scene = new THREE.Scene();
-const camera = new THREE.PerspectiveCamera(56, innerWidth / innerHeight, 0.05, 400);
+const camera = new THREE.PerspectiveCamera(56, innerWidth / innerHeight, MOBILE ? 0.1 : 0.05, 400);
 camera.rotation.order = 'YXZ';
 
 const pmrem = new THREE.PMREMGenerator(renderer);
@@ -73,10 +78,27 @@ const [views, renders, library, fixtures] = await Promise.all([
 /* ---------- environment ---------- */
 const rgbe = new RGBELoader();
 const loadHDR = (url) => new Promise((res, rej) => rgbe.load(url, (t) => { t.mapping = THREE.EquirectangularReflectionMapping; res(t); }, undefined, rej));
-const [skyTex, intTex, nightTex] = await Promise.all([loadHDR('lib/sky.hdr'), loadHDR('lib/interior.hdr'), loadHDR('lib/night.hdr')]);
+
+let nightTex = null, envNight = null;
+let envNightPromise = null;
+function ensureNightEnv() {
+  if (envNight) return Promise.resolve(envNight);
+  if (!envNightPromise) {
+    envNightPromise = loadHDR('lib/night.hdr').then((t) => {
+      nightTex = t;
+      envNight = pmrem.fromEquirectangular(nightTex).texture;
+      return envNight;
+    }).catch((e) => {
+      console.warn('Error cargando night.hdr', e);
+      return envSky;
+    });
+  }
+  return envNightPromise;
+}
+
+const [skyTex, intTex] = await Promise.all([loadHDR('lib/sky.hdr'), loadHDR('lib/interior.hdr')]);
 envSky = pmrem.fromEquirectangular(skyTex).texture;
 envInterior = pmrem.fromEquirectangular(intTex).texture;
-const envNight = pmrem.fromEquirectangular(nightTex).texture;
 scene.background = skyTex;
 scene.backgroundIntensity = 1.0;
 scene.environment = envSky;
@@ -259,30 +281,122 @@ function updateRing(cx, cy) {
     canvas.style.cursor = h ? 'pointer' : 'grab';
   }
 }
-canvas.addEventListener('pointerdown', (e) => { dragging = true; dragMoved = 0; lastX = e.clientX; lastY = e.clientY; canvas.setPointerCapture(e.pointerId); });
+/* ---------- touch & pointer controls ---------- */
+const activePointers = new Map();
+let pinchStartDist = 0;
+let pinchStartFov = 56;
+let touchStartX = 0, touchStartY = 0, touchStartTime = 0;
+let totalDragMoved = 0;
+let lastDragX = 0, lastDragY = 0;
+
+let helpTimeout = null;
+function showHelpToast() {
+  const h = $('walkHelp');
+  if (!h) return;
+  h.classList.remove('faded');
+  if (helpTimeout) clearTimeout(helpTimeout);
+  helpTimeout = setTimeout(() => h.classList.add('faded'), 5500);
+}
+function hideHelpToastDelayed() {
+  if (helpTimeout) clearTimeout(helpTimeout);
+  helpTimeout = setTimeout(() => $('walkHelp')?.classList.add('faded'), 1200);
+}
+showHelpToast();
+
+canvas.addEventListener('pointerdown', (e) => {
+  activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
+
+  if (activePointers.size === 1) {
+    dragging = true;
+    totalDragMoved = 0;
+    lastDragX = e.clientX;
+    lastDragY = e.clientY;
+    touchStartX = e.clientX;
+    touchStartY = e.clientY;
+    touchStartTime = performance.now();
+    hideHelpToastDelayed();
+  } else if (activePointers.size === 2) {
+    dragging = false;
+    const pts = Array.from(activePointers.values());
+    pinchStartDist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+    pinchStartFov = camera.fov;
+  }
+});
+
 canvas.addEventListener('pointermove', (e) => {
-  if (!dragging) {
-    const now = performance.now();
-    if (now - hoverT > 40) { hoverT = now; updateRing(e.clientX, e.clientY); }
+  if (!activePointers.has(e.pointerId)) return;
+  activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+  // Pellizcar para zoom / FOV en táctil
+  if (activePointers.size === 2) {
+    const pts = Array.from(activePointers.values());
+    const dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+    if (pinchStartDist > 0) {
+      const delta = dist - pinchStartDist;
+      camera.fov = THREE.MathUtils.clamp(pinchStartFov - delta * 0.08, 35, 75);
+      camera.updateProjectionMatrix();
+    }
     return;
   }
-  const dx = e.clientX - lastX, dy = e.clientY - lastY; lastX = e.clientX; lastY = e.clientY;
-  dragMoved += Math.abs(dx) + Math.abs(dy);
-  yawT -= dx * 0.0032; pitchT -= dy * 0.0032;
+
+  if (!dragging) {
+    const now = performance.now();
+    if (now - hoverT > 40 && !MOBILE) { hoverT = now; updateRing(e.clientX, e.clientY); }
+    return;
+  }
+
+  const dx = e.clientX - lastDragX, dy = e.clientY - lastDragY;
+  lastDragX = e.clientX; lastDragY = e.clientY;
+  totalDragMoved += Math.abs(dx) + Math.abs(dy);
+  yawT -= dx * 0.0032;
+  pitchT -= dy * 0.0032;
   pitchT = Math.max(-1.2, Math.min(1.2, pitchT));
   tween = null;
   $('ring').classList.remove('on');
 });
-canvas.addEventListener('pointerup', (e) => {
-  dragging = false;
-  if (dragMoved >= 6) return;
-  const h = castAt(e.clientX, e.clientY);
-  if (mode === 'edit') { if (h) pick(e); return; }
-  if (isFloor(h)) { walkTo(h.point); return; }
-  // puertas, vidrios y paneles delgados: atravesar y caminar al piso del otro lado
-  const through = passThrough();
-  if (through) walkTo(through);
-});
+
+function handlePointerEnd(e) {
+  activePointers.delete(e.pointerId);
+  try { canvas.releasePointerCapture(e.pointerId); } catch (_) {}
+
+  if (activePointers.size === 0) {
+    const wasDragging = dragging;
+    dragging = false;
+    pinchStartDist = 0;
+
+    const touchDuration = performance.now() - touchStartTime;
+    const swipeDx = e.clientX - touchStartX;
+    const swipeDy = e.clientY - touchStartY;
+
+    // Deslizar horizontalmente en modo recorrido para cambiar de espacio
+    if (mode === 'tour' && touchDuration < 320 && Math.abs(swipeDx) > 55 && Math.abs(swipeDy) < 55) {
+      if (swipeDx < 0) {
+        go(cur + 1);
+      } else {
+        go(cur - 1);
+      }
+      return;
+    }
+
+    // Toque / clic sin arrastre
+    if (totalDragMoved < 8) {
+      const h = castAt(e.clientX, e.clientY);
+      if (mode === 'edit') { if (h) pick(e); return; }
+      if (isFloor(h)) { walkTo(h.point); return; }
+      const through = passThrough();
+      if (through) walkTo(through);
+    }
+  } else if (activePointers.size === 1) {
+    const remaining = activePointers.values().next().value;
+    lastDragX = remaining.x;
+    lastDragY = remaining.y;
+    dragging = true;
+  }
+}
+
+canvas.addEventListener('pointerup', handlePointerEnd);
+canvas.addEventListener('pointercancel', handlePointerEnd);
 function passThrough() {
   const hits = hoverRay.intersectObjects(pickables, false).filter((x) => x.object.visible);
   for (let i = 0; i < hits.length; i++) {
@@ -328,7 +442,13 @@ function go(i, instant = false) {
   if (instant) { camera.position.copy(pos); yaw = yawT = a.yaw; pitch = pitchT = a.pitch; }
   else tween = { t: 0, from: camera.position.clone(), to: pos, y0: yaw, y1: shortest(yaw, a.yaw), p0: pitch, p1: a.pitch };
   $('spaceName').textContent = v.name;
-  [...$('dots').children].forEach((b, k) => b.classList.toggle('on', k === cur));
+  const dotsEl = $('dots');
+  if (dotsEl) {
+    [...dotsEl.children].forEach((b, k) => b.classList.toggle('on', k === cur));
+    if (dotsEl.children[cur]) {
+      dotsEl.children[cur].scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'center' });
+    }
+  }
   setEnv(v.interior);
 }
 /* ---------- día / noche ---------- */
@@ -360,9 +480,9 @@ function setEnv(interior) {
     // la luz difusa (directa + rebotes + sombras) viene horneada; el entorno solo aporta reflejos
     applyBake(isNight);
     sun.intensity = 0; hemi.intensity = 0;
-    scene.background = isNight ? nightTex : skyTex;
+    scene.background = isNight ? (nightTex || skyTex) : skyTex;
     scene.backgroundIntensity = isNight ? 0.5 : 1.0;
-    scene.environment = interior ? envInterior : (isNight ? envNight : envSky);
+    scene.environment = interior ? envInterior : (isNight ? (envNight || envSky) : envSky);
     scene.environmentIntensity = isNight ? 0.12 : (interior ? 0.35 : 0.5);
     renderer.toneMappingExposure = isNight ? 0.5 : 0.75;
     lampMats.forEach((m) => (m.emissiveIntensity = isNight ? 9 : 1.5));
@@ -371,8 +491,8 @@ function setEnv(interior) {
     return;
   }
   if (isNight) {
-    scene.background = nightTex; scene.backgroundIntensity = 0.6;
-    scene.environment = interior ? envInterior : envNight;
+    scene.background = nightTex || skyTex; scene.backgroundIntensity = 0.6;
+    scene.environment = interior ? envInterior : (envNight || envSky);
     scene.environmentIntensity = interior ? 0.18 : 0.35;
     sun.intensity = 0; hemi.intensity = 0.04;
     renderer.toneMappingExposure = interior ? 0.95 : 1.2;
@@ -394,9 +514,10 @@ function updateEnvByPosition(p) {
   const inside = p.z < -0.15 && p.y < 2.45;
   if (inside !== isInterior) setEnv(inside);
 }
-function setNight(n) {
+async function setNight(n) {
   isNight = n;
   $('dayBtn').classList.toggle('on', !n); $('nightBtn').classList.toggle('on', n);
+  if (n) await ensureNightEnv();
   setEnv(isInterior);
 }
 $('dayBtn').onclick = () => setNight(false);
@@ -415,14 +536,86 @@ if (qs.has('noche')) setNight(true);
 // cámara libre para revisión: ?cam=x,y,z,tx,ty,tz
 if (qs.get('cam')) { const c = qs.get('cam').split(',').map(Number); const p = new THREE.Vector3(c[0], c[1], c[2]); const a = lookAngles(p, new THREE.Vector3(c[3], c[4], c[5])); camera.position.copy(p); yaw = yawT = a.yaw; pitch = pitchT = a.pitch; updateEnvByPosition(p); }
 
+/* ---------- virtual joystick (mobile) ---------- */
+const joystickMove = { x: 0, y: 0 };
+let joyPointerId = null;
+const joystickZone = $('joystickZone');
+const joystickBase = $('joystickBase');
+const joystickThumb = $('joystickThumb');
+
+if (joystickZone) {
+  joystickZone.addEventListener('pointerdown', (e) => {
+    joyPointerId = e.pointerId;
+    try { joystickZone.setPointerCapture(e.pointerId); } catch (_) {}
+    updateJoystick(e);
+  });
+  joystickZone.addEventListener('pointermove', (e) => {
+    if (e.pointerId === joyPointerId) updateJoystick(e);
+  });
+  const endJoystick = (e) => {
+    if (e.pointerId === joyPointerId) {
+      joyPointerId = null;
+      try { joystickZone.releasePointerCapture(e.pointerId); } catch (_) {}
+      joystickMove.x = 0;
+      joystickMove.y = 0;
+      if (joystickThumb) joystickThumb.style.transform = 'translate(0px, 0px)';
+    }
+  };
+  joystickZone.addEventListener('pointerup', endJoystick);
+  joystickZone.addEventListener('pointercancel', endJoystick);
+
+  function updateJoystick(e) {
+    if (!joystickBase || !joystickThumb) return;
+    const rect = joystickBase.getBoundingClientRect();
+    const centerX = rect.left + rect.width / 2;
+    const centerY = rect.top + rect.height / 2;
+    let dx = e.clientX - centerX;
+    let dy = e.clientY - centerY;
+    const maxRadius = rect.width * 0.38;
+    const dist = Math.hypot(dx, dy);
+    if (dist > maxRadius) {
+      dx = (dx / dist) * maxRadius;
+      dy = (dy / dist) * maxRadius;
+    }
+    joystickThumb.style.transform = `translate(${dx}px, ${dy}px)`;
+    joystickMove.x = dx / maxRadius;
+    joystickMove.y = dy / maxRadius;
+  }
+}
+
+/* ---------- fullscreen button ---------- */
+const fsBtn = $('btnFullscreen');
+if (fsBtn) {
+  fsBtn.onclick = () => {
+    if (!document.fullscreenElement) {
+      document.documentElement.requestFullscreen().catch(() => {});
+    } else {
+      document.exitFullscreen().catch(() => {});
+    }
+  };
+  document.addEventListener('fullscreenchange', () => {
+    fsBtn.classList.toggle('on', !!document.fullscreenElement);
+  });
+}
+
 /* ---------- modes ---------- */
 function setMode(m) {
   mode = m;
-  ['modeTour', 'modeWalk', 'modeEdit'].forEach((id) => $(id).classList.toggle('on', id === 'mode' + m[0].toUpperCase() + m.slice(1)));
+  ['modeTour', 'modeWalk', 'modeEdit'].forEach((id) => $(id)?.classList.toggle('on', id === 'mode' + m[0].toUpperCase() + m.slice(1)));
+
+  if (joystickZone) joystickZone.hidden = !(MOBILE && m === 'walk');
+
   $('walkHelp').innerHTML = m === 'walk'
-    ? '<b>W A S D</b> o flechas para caminar · <b>Shift</b> más rápido · Arrastra para mirar'
-    : m === 'edit' ? 'Clic en una superficie para elegir su material'
-    : 'Clic en el <b>círculo</b> del piso para caminar · Arrastra para mirar · Clic en una superficie para cambiar su material';
+    ? (MOBILE
+        ? 'Usa el <b>joystick</b> para caminar · Arrastra para mirar'
+        : '<b>W A S D</b> o flechas para caminar · <b>Shift</b> más rápido · Arrastra para mirar')
+    : m === 'edit'
+      ? (MOBILE ? 'Toca una superficie para elegir su material' : 'Clic en una superficie para elegir su material')
+      : (MOBILE
+          ? 'Desliza para cambiar de vista · Toca el piso para caminar'
+          : 'Clic en el <b>círculo</b> del piso para caminar · Arrastra para mirar · Clic en una superficie para cambiar su material');
+
+  showHelpToast();
   if (m === 'edit') $('panel').hidden = !selected;
   canvas.style.cursor = m === 'edit' ? 'crosshair' : 'grab';
 }
@@ -676,15 +869,27 @@ renderer.setAnimationLoop(() => {
     if (keys.has('KeyS') || keys.has('ArrowDown')) camera.position.addScaledVector(fwd, -sp);
     if (keys.has('KeyD') || keys.has('ArrowRight')) camera.position.addScaledVector(right, sp);
     if (keys.has('KeyA') || keys.has('ArrowLeft')) camera.position.addScaledVector(right, -sp);
+    if (joystickMove.x !== 0 || joystickMove.y !== 0) {
+      const jsp = 2.0 * dt;
+      camera.position.addScaledVector(fwd, -joystickMove.y * jsp);
+      camera.position.addScaledVector(right, joystickMove.x * jsp);
+    }
     updateEnvByPosition(camera.position);
   }
   updateNightPool(false);
   if (tween) { yawT = yaw; pitchT = pitch; } else { const k = 1 - Math.exp(-dt * 9); yaw += (yawT - yaw) * k; pitch += (pitchT - pitch) * k; }
   camera.rotation.set(pitch, yaw, 0);
-  composer.render();
+
+  const useComposer = PERF.bloom || !!aoPass;
+  if (useComposer) {
+    composer.render();
+  } else {
+    renderer.render(scene, camera);
+  }
 });
 addEventListener('resize', () => {
-  camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
-  renderer.setSize(innerWidth, innerHeight); composer.setSize(innerWidth, innerHeight);
-  if (aoPass) aoPass.setSize(innerWidth, innerHeight);
+  const w = window.innerWidth, h = window.innerHeight;
+  camera.aspect = w / h; camera.updateProjectionMatrix();
+  renderer.setSize(w, h); composer.setSize(w, h);
+  if (aoPass) aoPass.setSize(w, h);
 });
