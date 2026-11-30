@@ -627,7 +627,7 @@ function applyHQ() {
   // mármoles y piedras pulidas: conservan su textura de SketchUp (alta resolución) con reflejo de pulido
   for (const o of pickables) {
     const m = o.material;
-    if (/calacatta|neolith|travertino|marmol|dekton|porcelain/i.test(m.name)) { m.roughness = /travertino/i.test(m.name) ? 0.35 : 0.12; m.metalness = 0; if (m.isMeshPhysicalMaterial) { m.clearcoat = 0.6; m.clearcoatRoughness = 0.06; } m.needsUpdate = true; }
+    if (/calacatta|neolith|travertino|marmol|dekton|porcelain/i.test(m.name) && !m.roughnessMap) { m.roughness = /travertino/i.test(m.name) ? 0.35 : 0.12; m.metalness = 0; if (m.isMeshPhysicalMaterial) { m.clearcoat = 0.6; m.clearcoatRoughness = 0.06; } m.needsUpdate = true; }
     if (/iron|pintura_negra|steel|alumin|gold|brass|champagne|metal/i.test(m.name) && !m.map) { m.metalness = /pintura/i.test(m.name) ? 0.2 : 0.85; m.roughness = /blurry|negra|iron/i.test(m.name) ? 0.42 : 0.25; m.needsUpdate = true; }
   }
 }
