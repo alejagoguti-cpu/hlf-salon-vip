@@ -13,7 +13,7 @@ const EYE = 1.6;
 const MOBILE = matchMedia('(pointer: coarse)').matches || /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) || new URLSearchParams(location.search).has('movil');
 const PERF = MOBILE
   ? { dpr: Math.min(devicePixelRatio, 1.5), shadow: 1024, ao: false, bloom: false, detail: false, pool: 6, aniso: 4 }
-  : { dpr: Math.min(devicePixelRatio, 2), shadow: 4096, ao: true, bloom: true, detail: false, pool: 14, aniso: 16 };
+  : { dpr: Math.min(devicePixelRatio, 1.5), shadow: 2048, ao: true, bloom: true, detail: false, pool: 14, aniso: 16 };
 
 /* ---------- renderer ---------- */
 const canvas = $('scene');
@@ -148,8 +148,8 @@ model.traverse((o) => {
     if (m.transparent && m.opacity > 0.95 && !m.alphaMap) m.transparent = false;
     if (/vidrio|glass/i.test(m.name)) {
       o.castShadow = false; m.metalness = 0; m.roughness = 0.03; m.envMapIntensity = 1.6;
-      if (!MOBILE && m.isMeshPhysicalMaterial) { m.transmission = 1; m.ior = 1.52; m.thickness = 0.008; m.transparent = false; m.opacity = 1; m.specularIntensity = 1; m.color.set(0xf2f6f5); }
-      else { m.transparent = true; m.opacity = 0.16; }
+      if (false && m.isMeshPhysicalMaterial) { m.transmission = 1; m.ior = 1.52; m.thickness = 0.008; m.transparent = false; m.opacity = 1; m.specularIntensity = 1; m.color.set(0xf2f6f5); }
+      else { m.transparent = true; m.opacity = 0.14; m.depthWrite = false; if (m.isMeshPhysicalMaterial) { m.transmission = 0; m.clearcoat = 1; m.clearcoatRoughness = 0.02; } }
     }
     if (/luz/i.test(m.name) && !/corte/i.test(m.name)) { m.emissive = new THREE.Color(0xffd4a0); m.emissiveIntensity = 2; m.userData.isLamp = true; lampMats.add(m); o.castShadow = false; }
     if (/corte_luces/i.test(m.name)) { o.visible = false; }
