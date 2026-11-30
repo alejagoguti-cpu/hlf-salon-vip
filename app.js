@@ -9,20 +9,25 @@ import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 
 const $ = (id) => document.getElementById(id);
 const EYE = 1.6;
+// Perfil de rendimiento: móvil / equipos modestos usan un pipeline más liviano
+const MOBILE = matchMedia('(pointer: coarse)').matches || /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) || new URLSearchParams(location.search).has('movil');
+const PERF = MOBILE
+  ? { dpr: Math.min(devicePixelRatio, 1.5), shadow: 1024, ao: false, bloom: false, detail: false, pool: 6, aniso: 4 }
+  : { dpr: Math.min(devicePixelRatio, 2), shadow: 4096, ao: true, bloom: true, detail: false, pool: 14, aniso: 16 };
 
 /* ---------- renderer ---------- */
 const canvas = $('scene');
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: !MOBILE, powerPreference: 'high-performance' });
+renderer.setPixelRatio(PERF.dpr);
 renderer.setSize(innerWidth, innerHeight);
 renderer.outputColorSpace = THREE.SRGBColorSpace;
-renderer.toneMapping = THREE.AgXToneMapping;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.0;
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
 const scene = new THREE.Scene();
-const camera = new THREE.PerspectiveCamera(62, innerWidth / innerHeight, 0.05, 400);
+const camera = new THREE.PerspectiveCamera(56, innerWidth / innerHeight, 0.05, 400);
 camera.rotation.order = 'YXZ';
 
 const pmrem = new THREE.PMREMGenerator(renderer);
@@ -30,7 +35,7 @@ let envSky = null, envInterior = null;
 
 const sun = new THREE.DirectionalLight(0xfff1dc, 3.2);
 sun.castShadow = true;
-sun.shadow.mapSize.set(4096, 4096);
+sun.shadow.mapSize.set(PERF.shadow, PERF.shadow);
 sun.shadow.bias = -0.0003;
 sun.shadow.normalBias = 0.02;
 const sc = sun.shadow.camera; sc.left = -22; sc.right = 22; sc.top = 22; sc.bottom = -22; sc.near = 1; sc.far = 120;
@@ -42,7 +47,7 @@ scene.add(hemi);
 const composer = new EffectComposer(renderer);
 composer.addPass(new RenderPass(scene, camera));
 let aoPass = null;
-try {
+if (PERF.ao) try {
   const { N8AOPass } = await import('https://cdn.jsdelivr.net/npm/n8ao@1.9.4/dist/N8AO.js');
   aoPass = new N8AOPass(scene, camera, innerWidth, innerHeight);
   aoPass.setDisplayMode && aoPass.setDisplayMode('Combined');
@@ -53,6 +58,7 @@ try {
   composer.addPass(aoPass);
 } catch (e) { console.warn('AO no disponible', e); }
 const bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.25, 0.6, 0.92);
+bloom.enabled = PERF.bloom;
 composer.addPass(bloom);
 composer.addPass(new OutputPass());
 
@@ -132,7 +138,7 @@ sun.target.position.copy(box.getCenter(new THREE.Vector3()));
 $('loader').classList.add('done');
 
 /* ---------- look / move controller ---------- */
-let yaw = 0, pitch = 0;
+let yaw = 0, pitch = 0, yawT = 0, pitchT = 0;
 const keys = new Set();
 let mode = 'tour';
 let dragging = false, dragMoved = 0, lastX = 0, lastY = 0;
@@ -173,8 +179,8 @@ canvas.addEventListener('pointermove', (e) => {
   }
   const dx = e.clientX - lastX, dy = e.clientY - lastY; lastX = e.clientX; lastY = e.clientY;
   dragMoved += Math.abs(dx) + Math.abs(dy);
-  yaw -= dx * 0.0035; pitch -= dy * 0.0035;
-  pitch = Math.max(-1.2, Math.min(1.2, pitch));
+  yawT -= dx * 0.0032; pitchT -= dy * 0.0032;
+  pitchT = Math.max(-1.2, Math.min(1.2, pitchT));
   tween = null;
   $('ring').classList.remove('on');
 });
@@ -205,7 +211,7 @@ function go(i, instant = false) {
   const v = views[cur];
   const pos = new THREE.Vector3(...v.pos), tgt = new THREE.Vector3(...v.target);
   const a = lookAngles(pos, tgt);
-  if (instant) { camera.position.copy(pos); yaw = a.yaw; pitch = a.pitch; }
+  if (instant) { camera.position.copy(pos); yaw = yawT = a.yaw; pitch = pitchT = a.pitch; }
   else tween = { t: 0, from: camera.position.clone(), to: pos, y0: yaw, y1: shortest(yaw, a.yaw), p0: pitch, p1: a.pitch };
   $('spaceName').textContent = v.name;
   [...$('dots').children].forEach((b, k) => b.classList.toggle('on', k === cur));
@@ -395,6 +401,59 @@ $('resetMat').onclick = () => { if (!selected) return; const list = targets(); l
 $('resetAll').onclick = () => { pickables.forEach(restore); if (selected) selected.material = selected.mesh.material; };
 $('closePanel').onclick = () => { $('panel').hidden = true; selected = null; };
 
+/* ---------- UVs a escala real + micro-detalle PBR (Poly Haven) sobre las texturas de diseño ---------- */
+function boxUVInto(mesh, attr, tile) {
+  const g = mesh.geometry, pos = g.attributes.position;
+  if (!g.attributes.normal) g.computeVertexNormals();
+  const n = g.attributes.normal, uv = new Float32Array(pos.count * 2);
+  const v = new THREE.Vector3(), nn = new THREE.Vector3();
+  mesh.updateWorldMatrix(true, false);
+  const nm = new THREE.Matrix3().getNormalMatrix(mesh.matrixWorld);
+  for (let i = 0; i < pos.count; i++) {
+    v.fromBufferAttribute(pos, i).applyMatrix4(mesh.matrixWorld);
+    nn.fromBufferAttribute(n, i).applyMatrix3(nm);
+    const ax = Math.abs(nn.x), ay = Math.abs(nn.y), az = Math.abs(nn.z);
+    let a, b;
+    if (ay >= ax && ay >= az) { a = v.x; b = v.z; } else if (ax >= az) { a = v.z; b = v.y; } else { a = v.x; b = v.y; }
+    uv[i * 2] = a / tile; uv[i * 2 + 1] = b / tile;
+  }
+  g.setAttribute(attr, new THREE.BufferAttribute(uv, 2));
+}
+const DETAIL = [
+  { re: /walnut|madera|wood|veneer|wenge|oak|roble|piso|floor|cc___vertical|material__7s/i, set: 'wood_floor', tile: 1.4, n: 0.35, rough: [0.35, 0.65] },
+  { re: /leather|couro|cuero/i, set: 'brown_leather', tile: 0.45, n: 0.7, rough: [0.35, 0.6] },
+  { re: /fabric|tela|cortina|tapete|carpet|chenille|jacquard|stripe|lona|plain_(green|grey|orange|natural)/i, set: 'fabric_pattern_05', tile: 0.22, n: 0.55, rough: [0.8, 1.0], sheen: true },
+  { re: /pintura|paint|plaster|papel|brick_white|frontcolor|plain_white/i, set: 'painted_plaster_wall', tile: 1.6, n: 0.12, rough: [0.7, 0.95] },
+  { re: /concrete|concreto|soil/i, set: 'concrete_floor_02', tile: 2.0, n: 0.6, rough: [0.75, 0.95] },
+  { re: /calacatta|marmol|travertino|neolith|marble|porcelain|laminam/i, set: 'marble_01', tile: 1.0, n: 0.0, rough: [0.06, 0.22] },
+];
+function applyDetails() {
+  const done = new Map();
+  for (const o of pickables) {
+    const m = o.material;
+    // 1) piezas texturizadas sin UV: mapeo en caja con el tamaño real que dice el nombre (p. ej. _300cm)
+    if (m.map && !o.geometry.attributes.uv) {
+      const cm = /(\d{2,3})\s*cm/i.exec(m.name);
+      boxUVInto(o, 'uv', cm ? +cm[1] / 100 : 1);
+    }
+    if (!PERF.detail) continue;
+    const isMetal = (m.metalness ?? 0) > 0.5;
+    const rule = isMetal ? { set: 'metal_plate', tile: 0.6, n: 0.0, rough: [m.roughness * 0.7, Math.min(0.8, m.roughness * 1.6 + 0.05)] } : DETAIL.find((r) => r.re.test(m.name));
+    if (!rule || /vidrio|glass|luz/i.test(m.name)) continue;
+    boxUVInto(o, 'uv2', 1);
+    if (done.has(m)) continue;
+    done.set(m, true);
+    const nor = tex(`lib/${rule.set}/nor.jpg`), rgh = tex(`lib/${rule.set}/rough.jpg`);
+    const nT = nor.clone(), rT = rgh.clone();
+    for (const t of [nT, rT]) { t.channel = 2; t.repeat.set(1 / rule.tile, 1 / rule.tile); }
+    if (rule.n > 0) { m.normalMap = nT; m.normalScale = new THREE.Vector2(rule.n, rule.n); }
+    m.roughnessMap = rT; m.roughness = Math.max(rule.rough[1], 0.05);
+    if (rule.sheen && m.isMeshPhysicalMaterial) { m.sheen = 0.6; m.sheenRoughness = 0.5; m.sheenColor = new THREE.Color(0xffffff); }
+    m.needsUpdate = true;
+  }
+}
+applyDetails();
+
 /* ---------- gallery ---------- */
 renders.forEach((r) => {
   const f = document.createElement('figure');
@@ -429,6 +488,7 @@ renderer.setAnimationLoop(() => {
     updateEnvByPosition(camera.position);
   }
   updateNightPool(false);
+  if (tween) { yawT = yaw; pitchT = pitch; } else { const k = 1 - Math.exp(-dt * 9); yaw += (yawT - yaw) * k; pitch += (pitchT - pitch) * k; }
   camera.rotation.set(pitch, yaw, 0);
   composer.render();
 });
