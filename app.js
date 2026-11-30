@@ -17,7 +17,7 @@ const PERF = MOBILE
 
 /* ---------- renderer ---------- */
 const canvas = $('scene');
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: !MOBILE, powerPreference: 'high-performance' });
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: !MOBILE, powerPreference: 'high-performance', logarithmicDepthBuffer: true });
 renderer.setPixelRatio(PERF.dpr);
 renderer.setSize(innerWidth, innerHeight);
 renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -364,7 +364,7 @@ function setEnv(interior) {
     scene.backgroundIntensity = isNight ? 0.5 : 1.0;
     scene.environment = interior ? envInterior : (isNight ? envNight : envSky);
     scene.environmentIntensity = isNight ? 0.12 : (interior ? 0.35 : 0.5);
-    renderer.toneMappingExposure = isNight ? 0.5 : 0.95;
+    renderer.toneMappingExposure = isNight ? 0.5 : 0.75;
     lampMats.forEach((m) => (m.emissiveIntensity = isNight ? 9 : 1.5));
     bloom.strength = isNight ? 0.45 : 0.15;
     nightPool.forEach((l) => (l.intensity = 0));
@@ -632,6 +632,8 @@ function applyHQ() {
   }
 }
 applyHQ();
+// cielo: en SketchUp se ve gris oscuro (cara volteada con el reverso gris del estilo), como en las vistas de la autora
+for (const o of pickables) if (/pintura_sobre_las_nubes/i.test(o.material.name)) { o.material.color.set(0x4b4947); o.material.roughness = 0.9; }
 // superficies mate (pinturas, cielos, telas, maderas sin barniz): sin brillo de espejo
 for (const o of pickables) {
   const m = o.material;
