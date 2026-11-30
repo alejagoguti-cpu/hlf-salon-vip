@@ -615,7 +615,7 @@ function applyHQ() {
     const k = r.w / r.P; // UV de SketchUp → repeticiones de la textura PBR real
     const mk = (f, srgb) => { const t = tex('lib/' + r.set + '/' + res + f, srgb).clone(); t.repeat.set(k, k); return t; };
     m.map = mk('diff.jpg', true); m.normalMap = mk('nor.jpg'); m.roughnessMap = mk('rough.jpg');
-    m.normalScale = new THREE.Vector2(0.9, 0.9);
+    const nsc = r.sheen ? 0.35 : 0.8; m.normalScale = new THREE.Vector2(nsc, nsc);
     m.color.setRGB(...[0, 1, 2].map((i) => Math.min(3, lin(r.su[i]) / Math.max(0.002, lin(r.ph[i])))), THREE.LinearSRGBColorSpace);
     m.roughness = 1; m.metalness = 0;
     if (m.isMeshPhysicalMaterial) {
