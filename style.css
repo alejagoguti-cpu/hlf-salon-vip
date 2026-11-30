@@ -92,3 +92,4 @@ button.on { background: var(--gold); color: #001b3b; }
 .brand { color: var(--gold); letter-spacing: .3em; }
 #loader { background: radial-gradient(120% 90% at 50% 40%, #00234C 0%, #001428 70%); }
 .bar i { background: var(--gold); }
+.logos img[alt="Estelar"] { filter: brightness(0) invert(1); opacity: .92; }

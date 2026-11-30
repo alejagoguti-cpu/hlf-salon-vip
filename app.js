@@ -587,7 +587,7 @@ applyDetails();
 // Texturas de alta calidad: las maderas, cueros, telas y concreto de SketchUp (512 px, sin relieve) se
 // reemplazan por PBR 2K reales (color + normal + rugosidad) TEÑIDAS al color promedio del material de SketchUp.
 // su = color de SketchUp, w = tamaño de la textura de SketchUp en m (escala de sus UV), set/P = PBR y su tamaño real.
-const HQ = [
+const HQ_DESACTIVADO = [
   { re: /walnut/i, su: [111, 83, 55], w: 3.0, set: 'wood_floor', P: 2.0, ph: [128, 96, 66], rough: 0.55, coat: 0.25 },
   { re: /^madera_1_1/i, su: [134, 105, 79], w: 1.0, set: 'kitchen_wood', P: 1.0, ph: [112, 93, 73], rough: 0.5, coat: 0.15 },
   { re: /wenge/i, su: [41, 41, 41], w: 1.5, set: 'dark_wood', P: 1.5, ph: [93, 42, 24], rough: 0.7 },
@@ -610,7 +610,7 @@ function applyHQ() {
   const done = new Set();
   for (const o of pickables) {
     const m = o.material; if (done.has(m)) continue;
-    const r = HQ.find((h) => h.re.test(m.name)); if (!r) continue;
+    const r = null; if (!r) continue; // texturas originales de SketchUp: no se reemplazan
     done.add(m);
     const k = r.w / r.P; // UV de SketchUp → repeticiones de la textura PBR real
     const mk = (f, srgb) => { const t = tex('lib/' + r.set + '/' + res + f, srgb).clone(); t.repeat.set(k, k); return t; };
