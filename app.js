@@ -679,17 +679,21 @@ function boxUV(mesh) {
 const texLoader = new THREE.TextureLoader();
 const texCache = new Map();
 function tex(url, srgb) {
+  url = url.replace(/\.jpg$/i, '.webp');
   if (texCache.has(url)) return texCache.get(url);
-  const t = texLoader.load(url); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = renderer.capabilities.getMaxAnisotropy();
+  const t = texLoader.load(url);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.anisotropy = renderer.capabilities.getMaxAnisotropy();
   if (srgb) t.colorSpace = THREE.SRGBColorSpace;
-  texCache.set(url, t); return t;
+  texCache.set(url, t);
+  return t;
 }
 function libMaterial(item) {
   const m = new THREE.MeshPhysicalMaterial({
     name: item.name,
-    map: tex(`lib/${item.id}/diff.jpg`, true),
-    normalMap: tex(`lib/${item.id}/nor.jpg`),
-    roughnessMap: tex(`lib/${item.id}/rough.jpg`),
+    map: tex(`lib/${item.id}/diff.webp`, true),
+    normalMap: tex(`lib/${item.id}/nor.webp`),
+    roughnessMap: tex(`lib/${item.id}/rough.webp`),
     roughness: 1, metalness: item.metal || 0,
     clearcoat: item.coat || 0, clearcoatRoughness: 0.15,
     sheen: item.sheen || 0, sheenRoughness: 0.5,
@@ -704,7 +708,7 @@ function setTile(m, meters) {
 library.forEach((item) => {
   const b = document.createElement('button');
   b.dataset.id = item.id; b.title = item.name;
-  b.innerHTML = `<img loading="lazy" src="lib/${item.id}/diff.jpg" alt=""><span>${item.name}</span>`;
+  b.innerHTML = `<img loading="lazy" src="lib/${item.id}/diff.webp" alt=""><span>${item.name}</span>`;
   b.onclick = () => {
     const list = targets(); if (!list.length) return;
     const m = libMaterial(item);
@@ -767,7 +771,7 @@ function applyDetails() {
     boxUVInto(o, 'uv2', 1);
     if (done.has(m)) continue;
     done.set(m, true);
-    const nor = tex(`lib/${rule.set}/nor.jpg`), rgh = tex(`lib/${rule.set}/rough.jpg`);
+    const nor = tex(`lib/${rule.set}/nor.webp`), rgh = tex(`lib/${rule.set}/rough.webp`);
     const nT = nor.clone(), rT = rgh.clone();
     for (const t of [nT, rT]) { t.channel = 2; t.repeat.set(1 / rule.tile, 1 / rule.tile); }
     if (rule.n > 0) { m.normalMap = nT; m.normalScale = new THREE.Vector2(rule.n, rule.n); }
@@ -807,7 +811,7 @@ function applyHQ() {
     done.add(m);
     const k = r.w / r.P; // UV de SketchUp → repeticiones de la textura PBR real
     const mk = (f, srgb) => { const t = tex('lib/' + r.set + '/' + res + f, srgb).clone(); t.repeat.set(k, k); return t; };
-    m.map = mk('diff.jpg', true); m.normalMap = mk('nor.jpg'); m.roughnessMap = mk('rough.jpg');
+    m.map = mk('diff.webp', true); m.normalMap = mk('nor.webp'); m.roughnessMap = mk('rough.webp');
     const nsc = r.sheen ? 0.35 : 0.8; m.normalScale = new THREE.Vector2(nsc, nsc);
     m.color.setRGB(...[0, 1, 2].map((i) => Math.min(3, lin(r.su[i]) / Math.max(0.002, lin(r.ph[i])))), THREE.LinearSRGBColorSpace);
     m.roughness = 1; m.metalness = 0;
@@ -836,7 +840,7 @@ for (const o of pickables) {
 
 // piso del patio en piedra a escala real
 boxUVInto(patio, 'uv', 2.5);
-patio.material.map = tex('lib/concrete_floor_02/diff.jpg', true).clone(); patio.material.normalMap = tex('lib/concrete_floor_02/nor.jpg').clone(); patio.material.roughnessMap = tex('lib/concrete_floor_02/rough.jpg').clone(); patio.material.needsUpdate = true;
+patio.material.map = tex('lib/concrete_floor_02/diff.webp', true).clone(); patio.material.normalMap = tex('lib/concrete_floor_02/nor.webp').clone(); patio.material.roughnessMap = tex('lib/concrete_floor_02/rough.webp').clone(); patio.material.needsUpdate = true;
 
 /* ---------- gallery ---------- */
 renders.forEach((r) => {
@@ -852,7 +856,15 @@ if (!renders.length) $('openGallery').hidden = true;
 const clock = new THREE.Clock();
 const fwd = new THREE.Vector3(), right = new THREE.Vector3();
 function ease(t) { return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2; }
+
+let isTabVisible = !document.hidden;
+document.addEventListener('visibilitychange', () => {
+  isTabVisible = !document.hidden;
+  if (isTabVisible) clock.start();
+});
+
 renderer.setAnimationLoop(() => {
+  if (!isTabVisible) return;
   const dt = Math.min(clock.getDelta(), 0.05);
   if (tween) {
     tween.t = Math.min(1, tween.t + dt / (tween.dur || 1.6));

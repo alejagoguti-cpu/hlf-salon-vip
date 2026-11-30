@@ -1,0 +1,16 @@
+{
+  "name": "HLF · Salón VIP y Terraza",
+  "short_name": "HLF Salón VIP",
+  "description": "Recorrido 3D interactivo del Salón VIP y Terraza del Hotel La Fontana con configurador de materiales.",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#001428",
+  "theme_color": "#001428",
+  "icons": [
+    {
+      "src": "brand/baco-studio-blanco.webp",
+      "sizes": "192x192",
+      "type": "image/webp"
+    }
+  ]
+}
