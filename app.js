@@ -593,6 +593,55 @@ function applyDetails() {
   }
 }
 applyDetails();
+// Texturas de alta calidad: las maderas, cueros, telas y concreto de SketchUp (512 px, sin relieve) se
+// reemplazan por PBR 2K reales (color + normal + rugosidad) TEÑIDAS al color promedio del material de SketchUp.
+// su = color de SketchUp, w = tamaño de la textura de SketchUp en m (escala de sus UV), set/P = PBR y su tamaño real.
+const HQ = [
+  { re: /walnut/i, su: [111, 83, 55], w: 3.0, set: 'wood_floor', P: 2.0, ph: [128, 96, 66], rough: 0.55, coat: 0.25 },
+  { re: /^madera_1_1/i, su: [134, 105, 79], w: 1.0, set: 'kitchen_wood', P: 1.0, ph: [112, 93, 73], rough: 0.5, coat: 0.15 },
+  { re: /wenge/i, su: [41, 41, 41], w: 1.5, set: 'dark_wood', P: 1.5, ph: [93, 42, 24], rough: 0.7 },
+  { re: /veneer/i, su: [114, 95, 81], w: 1.2, set: 'kitchen_wood', P: 1.0, ph: [112, 93, 73], rough: 0.45, coat: 0.2 },
+  { re: /leather_worn/i, su: [103, 67, 47], w: 1.0, set: 'brown_leather', P: 0.6, ph: [81, 45, 16], rough: 0.5, coat: 0.12 },
+  { re: /couro/i, su: [82, 61, 44], w: 0.05, set: 'brown_leather', P: 0.6, ph: [81, 45, 16], rough: 0.5, coat: 0.12 },
+  { re: /fabric_04/i, su: [121, 114, 105], w: 1.0, set: 'fabric_pattern_05', P: 0.3, ph: [144, 147, 126], rough: 0.92, sheen: 0.6 },
+  { re: /fabric_47/i, su: [75, 71, 67], w: 0.7, set: 'fabric_pattern_05', P: 0.3, ph: [144, 147, 126], rough: 0.92, sheen: 0.6 },
+  { re: /fabric_15/i, su: [150, 139, 128], w: 0.5, set: 'fabric_pattern_05', P: 0.3, ph: [144, 147, 126], rough: 0.92, sheen: 0.6 },
+  { re: /fabric_20/i, su: [179, 169, 157], w: 0.5, set: 'fabric_pattern_05', P: 0.3, ph: [144, 147, 126], rough: 0.92, sheen: 0.6 },
+  { re: /plain_green_texture_2397/i, su: [82, 85, 67], w: 0.32, set: 'fabric_pattern_05', P: 0.3, ph: [144, 147, 126], rough: 0.9, sheen: 0.6 },
+  { re: /plain_green_texture_2271/i, su: [129, 130, 112], w: 0.14, set: 'fabric_pattern_05', P: 0.3, ph: [144, 147, 126], rough: 0.9, sheen: 0.6 },
+  { re: /plain_grey_chenille/i, su: [120, 122, 117], w: 0.28, set: 'fabric_pattern_05', P: 0.3, ph: [144, 147, 126], rough: 0.92, sheen: 0.7 },
+  { re: /plain_orange/i, su: [98, 49, 25], w: 0.28, set: 'fabric_pattern_05', P: 0.3, ph: [144, 147, 126], rough: 0.9, sheen: 0.6 },
+  { re: /concrete_simple/i, su: [125, 122, 120], w: 2.0, set: 'concrete_floor_02', P: 2.0, ph: [120, 110, 91], rough: 0.85 },
+];
+const lin = (c) => { c /= 255; return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); };
+function applyHQ() {
+  const res = MOBILE ? '' : '2k/';
+  const done = new Set();
+  for (const o of pickables) {
+    const m = o.material; if (done.has(m)) continue;
+    const r = HQ.find((h) => h.re.test(m.name)); if (!r) continue;
+    done.add(m);
+    const k = r.w / r.P; // UV de SketchUp → repeticiones de la textura PBR real
+    const mk = (f, srgb) => { const t = tex('lib/' + r.set + '/' + res + f, srgb).clone(); t.repeat.set(k, k); return t; };
+    m.map = mk('diff.jpg', true); m.normalMap = mk('nor.jpg'); m.roughnessMap = mk('rough.jpg');
+    m.normalScale = new THREE.Vector2(0.9, 0.9);
+    m.color.setRGB(...[0, 1, 2].map((i) => Math.min(3, lin(r.su[i]) / Math.max(0.002, lin(r.ph[i])))), THREE.LinearSRGBColorSpace);
+    m.roughness = 1; m.metalness = 0;
+    if (m.isMeshPhysicalMaterial) {
+      if (r.coat) { m.clearcoat = r.coat; m.clearcoatRoughness = 0.18; }
+      if (r.sheen) { m.sheen = r.sheen; m.sheenRoughness = 0.45; m.sheenColor = new THREE.Color().setRGB(lin(r.su[0]), lin(r.su[1]), lin(r.su[2])); }
+    }
+    m.needsUpdate = true;
+  }
+  // mármoles y piedras pulidas: conservan su textura de SketchUp (alta resolución) con reflejo de pulido
+  for (const o of pickables) {
+    const m = o.material;
+    if (/calacatta|neolith|travertino|marmol|dekton|porcelain/i.test(m.name)) { m.roughness = /travertino/i.test(m.name) ? 0.35 : 0.12; m.metalness = 0; if (m.isMeshPhysicalMaterial) { m.clearcoat = 0.6; m.clearcoatRoughness = 0.06; } m.needsUpdate = true; }
+    if (/iron|pintura_negra|steel|alumin|gold|brass|champagne|metal/i.test(m.name) && !m.map) { m.metalness = /pintura/i.test(m.name) ? 0.2 : 0.85; m.roughness = /blurry|negra|iron/i.test(m.name) ? 0.42 : 0.25; m.needsUpdate = true; }
+  }
+}
+applyHQ();
+
 // piso del patio en piedra a escala real
 boxUVInto(patio, 'uv', 2.5);
 patio.material.map = tex('lib/concrete_floor_02/diff.jpg', true).clone(); patio.material.normalMap = tex('lib/concrete_floor_02/nor.jpg').clone(); patio.material.roughnessMap = tex('lib/concrete_floor_02/rough.jpg').clone(); patio.material.needsUpdate = true;
