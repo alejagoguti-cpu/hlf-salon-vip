@@ -133,10 +133,10 @@ try {
     BAKED = { meta, meshes: [], mats: new Set() };
     model.traverse((o) => {
       const g = o.isMesh && o.geometry;
-      if (!g || !g.attributes.color || !g.attributes.color_1) return;
+      if (!g || !g.attributes.color) return;
       o.userData.bakeDay = g.attributes.color;
-      o.userData.bakeNight = g.attributes.color_1;
-      g.deleteAttribute('color_1');
+      o.userData.bakeNight = g.attributes.color_1 || null; // zonas horneadas solo de día: de noche usan la luz de día atenuada
+      if (g.attributes.color_1) g.deleteAttribute('color_1');
       o.castShadow = false; o.receiveShadow = false;
       BAKED.meshes.push(o);
     });
@@ -166,7 +166,7 @@ if (BAKED) for (const o of BAKED.meshes) {
 function applyBake(night) {
   if (!BAKED) return;
   bakeK.value = 1 / (night ? BAKED.meta.night : BAKED.meta.day);
-  for (const o of BAKED.meshes) o.geometry.setAttribute('color', night ? o.userData.bakeNight : o.userData.bakeDay);
+  for (const o of BAKED.meshes) o.geometry.setAttribute('color', night && o.userData.bakeNight ? o.userData.bakeNight : o.userData.bakeDay);
 }
 
 // Árboles de bola blanca del SketchUp (placeholder): se ocultan; en su lugar van los árboles reales (trees.json)
