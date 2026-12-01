@@ -10,6 +10,8 @@ import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 const $ = (id) => document.getElementById(id);
 // Por ahora solo el interior del salón (?todo muestra también patio, terraza y entorno del hotel)
 const SOLO_INTERIOR = !new URLSearchParams(location.search).has('todo');
+// Gemelo digital 1:1 (por zonas, se va completando): ?gemelo
+const GEMELO = new URLSearchParams(location.search).has('gemelo');
 const EYE = 1.6;
 // Perfil de rendimiento: móvil / equipos modestos usan un pipeline más liviano
 const MOBILE = matchMedia('(pointer: coarse)').matches || /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) || new URLSearchParams(location.search).has('movil');
@@ -109,9 +111,15 @@ scene.environment = envSky;
 /* ---------- model ---------- */
 const loader = new GLTFLoader();
 loader.setMeshoptDecoder(MeshoptDecoder);
-const model = await new Promise((res, rej) => loader.load('model/salon.glb', (g) => res(g.scene), (e) => {
-  if (e.total) { const p = e.loaded / e.total; $('loadbar').style.width = (p * 100).toFixed(0) + '%'; $('loadtxt').textContent = `Cargando modelo… ${(p * 100).toFixed(0)}%`; }
-}, rej));
+// Gemelo digital 1:1: el modelo puede venir en varios archivos (una zona por archivo, data/modelo.json)
+const modelFiles = !GEMELO ? ['model/salon.glb'] : await fetch('data/modelo.json').then((r) => (r.ok ? r.json() : null)).then((j) => (j && j.files) || ['model/salon.glb']).catch(() => ['model/salon.glb']);
+const model = new THREE.Group();
+{
+  const prog = modelFiles.map(() => ({ l: 0, t: 1 }));
+  const upd = () => { const l = prog.reduce((s, p) => s + p.l, 0), t = prog.reduce((s, p) => s + p.t, 0); const p = Math.min(1, l / t); $('loadbar').style.width = (p * 100).toFixed(0) + '%'; $('loadtxt').textContent = `Cargando modelo… ${(p * 100).toFixed(0)}%`; };
+  const parts = await Promise.all(modelFiles.map((f, i) => new Promise((res, rej) => loader.load(f, (g) => res(g.scene), (e) => { if (e.total) { prog[i] = { l: e.loaded, t: e.total }; upd(); } }, rej))));
+  parts.forEach((p) => model.add(p));
+}
 scene.add(model);
 
 /* ---------- luz horneada (Cycles) en colores de vértice: COLOR_0 = día, COLOR_1 = noche ----------
@@ -120,7 +128,7 @@ scene.add(model);
 let BAKED = null;
 const bakeK = { value: 1 };
 try {
-  const meta = await fetch('data/luz.json').then((r) => (r.ok ? r.json() : null));
+  const meta = await fetch(GEMELO ? 'data/luz_zonas.json' : 'data/luz.json').then((r) => (r.ok ? r.json() : null));
   if (meta) {
     BAKED = { meta, meshes: [], mats: new Set() };
     model.traverse((o) => {
