@@ -206,7 +206,7 @@ if (BAKED) for (const o of BAKED.meshes) {
 function applyBake(night) {
   if (!BAKED) return;
   // de día el sol por los ventanales lavaba el piso: tono más contenido, como el diseño oscuro del SketchUp
-  bakeK.value = (night ? 1 : 1.0) / (night ? (BAKED.meta.night || BAKED.meta.day) : BAKED.meta.day);
+  bakeK.value = (night ? 1.6 : 2.6) / (night ? (BAKED.meta.night || BAKED.meta.day) : BAKED.meta.day);
   for (const o of BAKED.meshes) o.geometry.setAttribute('color', night && o.userData.bakeNight ? o.userData.bakeNight : o.userData.bakeDay);
 }
 
