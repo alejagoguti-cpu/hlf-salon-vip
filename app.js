@@ -242,7 +242,7 @@ model.traverse((o) => {
     m.side = THREE.DoubleSide;
     // piedras pulidas: superficie lisa (el relieve generado las hacía ver martilladas) y reflejo controlado
     if (/marmol|calacatta|neolith|travertino|granit|dekton|porcelain/i.test(m.name)) { if (m.normalScale) m.normalScale.set(0.08, 0.08); m.envMapIntensity = 0.6; }
-    m.polygonOffset = true; m.polygonOffsetFactor = -1; m.polygonOffsetUnits = /sin[_ ]?traba|stripe/i.test(m.name) ? -6 : /pintura|plain_white|concrete|brick_white|frontcolor|backcolor/i.test(m.name) ? 4 : -2; // pañete detrás, acabados delante // SketchUp dibuja las caras por ambos lados (muros de una sola cara)
+    m.polygonOffset = true; m.polygonOffsetFactor = -1; m.polygonOffsetUnits = /sin[_ ]?traba|stripe/i.test(m.name) ? -6 : /pintura|plain_white|concrete|brick|bricks|ladrillo|frontcolor|backcolor/i.test(m.name) ? 4 : -2; // pañete detrás, acabados delante // SketchUp dibuja las caras por ambos lados (muros de una sola cara)
     m.shadowSide = THREE.DoubleSide;
     if (m.transparent && m.opacity > 0.95 && !m.alphaMap) m.transparent = false;
     if (/vidrio|glass/i.test(m.name)) {
