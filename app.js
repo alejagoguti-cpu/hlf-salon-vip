@@ -165,7 +165,8 @@ if (BAKED) for (const o of BAKED.meshes) {
 }
 function applyBake(night) {
   if (!BAKED) return;
-  bakeK.value = 1 / (night ? BAKED.meta.night : BAKED.meta.day);
+  // de día el sol por los ventanales lavaba el piso: tono más contenido, como el diseño oscuro del SketchUp
+  bakeK.value = (night ? 1 : 1.0) / (night ? (BAKED.meta.night || BAKED.meta.day) : BAKED.meta.day);
   for (const o of BAKED.meshes) o.geometry.setAttribute('color', night && o.userData.bakeNight ? o.userData.bakeNight : o.userData.bakeDay);
 }
 
@@ -512,7 +513,7 @@ function setEnv(interior) {
     scene.backgroundIntensity = isNight ? 0.5 : 1.0;
     scene.environment = interior ? envInterior : (isNight ? (envNight || envSky) : envSky);
     scene.environmentIntensity = isNight ? 0.12 : (interior ? 0.35 : 0.5);
-    renderer.toneMappingExposure = isNight ? 0.5 : 0.75;
+    renderer.toneMappingExposure = isNight ? 0.5 : 0.9;
     lampMats.forEach((m) => (m.emissiveIntensity = isNight ? 9 : 1.5));
     bloom.strength = isNight ? 0.45 : 0.15;
     nightPool.forEach((l) => (l.intensity = 0));
