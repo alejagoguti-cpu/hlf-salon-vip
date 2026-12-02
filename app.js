@@ -27,7 +27,7 @@ const renderer = new THREE.WebGLRenderer({
   canvas,
   antialias: !MOBILE,
   powerPreference: 'high-performance',
-  logarithmicDepthBuffer: !MOBILE
+  logarithmicDepthBuffer: false // con buffer lineal (plano cercano 0.2 m) el desplazamiento de profundidad de los acabados sí funciona
 });
 renderer.setPixelRatio(PERF.dpr);
 // si el navegador se queda sin memoria de video, no quedar en negro: recargar en el mismo punto del recorrido
