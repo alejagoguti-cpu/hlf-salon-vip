@@ -5,6 +5,7 @@ import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 
 const $ = (id) => document.getElementById(id);
@@ -70,6 +71,37 @@ const bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.
 bloom.enabled = PERF.bloom;
 composer.addPass(bloom);
 composer.addPass(new OutputPass());
+// Etalonaje tipo render de arquitectura (look Bear): blancos limpios y cálidos, sombras levantadas,
+// contraste suave en S, saturación contenida, nitidez y viñeta sutil. Se aplica sobre la imagen final.
+const grade = new ShaderPass({
+  uniforms: {
+    tDiffuse: { value: null },
+    uRes: { value: new THREE.Vector2(innerWidth, innerHeight) },
+    uWarm: { value: 0.035 }, uLift: { value: 0.035 }, uGain: { value: 1.06 },
+    uContrast: { value: 0.12 }, uSat: { value: 0.92 }, uSharp: { value: 0.35 }, uVig: { value: 0.18 },
+  },
+  vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
+  fragmentShader: `
+    uniform sampler2D tDiffuse; uniform vec2 uRes; varying vec2 vUv;
+    uniform float uWarm, uLift, uGain, uContrast, uSat, uSharp, uVig;
+    void main(){
+      vec2 px = 1.0 / uRes;
+      vec3 c = texture2D(tDiffuse, vUv).rgb;
+      vec3 b = (texture2D(tDiffuse, vUv + vec2(px.x, 0.0)).rgb + texture2D(tDiffuse, vUv - vec2(px.x, 0.0)).rgb
+              + texture2D(tDiffuse, vUv + vec2(0.0, px.y)).rgb + texture2D(tDiffuse, vUv - vec2(0.0, px.y)).rgb) * 0.25;
+      c += (c - b) * uSharp;
+      c = c * (uGain - uLift) + uLift;
+      c *= vec3(1.0 + uWarm, 1.0 + uWarm * 0.35, 1.0 - uWarm);
+      float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
+      c = mix(vec3(l), c, uSat);
+      c = clamp(c, 0.0, 1.0);
+      c = mix(c, c * c * (3.0 - 2.0 * c), uContrast);
+      float d = distance(vUv, vec2(0.5));
+      c *= 1.0 - uVig * smoothstep(0.35, 0.85, d);
+      gl_FragColor = vec4(clamp(c, 0.0, 1.0), 1.0);
+    }`,
+});
+composer.addPass(grade);
 
 /* ---------- data ---------- */
 const [allViews, renders, library, fixtures] = await Promise.all([
@@ -197,6 +229,8 @@ model.traverse((o) => {
   for (const m of mats) {
     if (m.map) m.map.anisotropy = renderer.capabilities.getMaxAnisotropy();
     m.side = THREE.DoubleSide;
+    // piedras pulidas: superficie lisa (el relieve generado las hacía ver martilladas) y reflejo controlado
+    if (/marmol|calacatta|neolith|travertino|granit|dekton|porcelain/i.test(m.name)) { if (m.normalScale) m.normalScale.set(0.08, 0.08); m.envMapIntensity = 0.6; }
     m.polygonOffset = true; m.polygonOffsetFactor = -1; m.polygonOffsetUnits = /pintura|plain_white|concrete|brick_white|frontcolor|backcolor/i.test(m.name) ? 2 : -2; // pañete detrás, acabados delante // SketchUp dibuja las caras por ambos lados (muros de una sola cara)
     m.shadowSide = THREE.DoubleSide;
     if (m.transparent && m.opacity > 0.95 && !m.alphaMap) m.transparent = false;
