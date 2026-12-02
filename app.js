@@ -36,7 +36,7 @@ renderer.shadowMap.enabled = !MOBILE;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
 const scene = new THREE.Scene();
-const camera = new THREE.PerspectiveCamera(56, innerWidth / innerHeight, MOBILE ? 0.1 : 0.05, 400);
+const camera = new THREE.PerspectiveCamera(56, innerWidth / innerHeight, 0.2, 250);
 camera.rotation.order = 'YXZ';
 
 const pmrem = new THREE.PMREMGenerator(renderer);
@@ -196,7 +196,8 @@ model.traverse((o) => {
   const mats = Array.isArray(o.material) ? o.material : [o.material];
   for (const m of mats) {
     if (m.map) m.map.anisotropy = renderer.capabilities.getMaxAnisotropy();
-    m.side = THREE.DoubleSide; // SketchUp dibuja las caras por ambos lados (muros de una sola cara)
+    m.side = THREE.DoubleSide;
+    m.polygonOffset = true; m.polygonOffsetFactor = -1; m.polygonOffsetUnits = /pintura|plain_white|concrete|brick_white|frontcolor|backcolor/i.test(m.name) ? 2 : -2; // pañete detrás, acabados delante // SketchUp dibuja las caras por ambos lados (muros de una sola cara)
     m.shadowSide = THREE.DoubleSide;
     if (m.transparent && m.opacity > 0.95 && !m.alphaMap) m.transparent = false;
     if (/vidrio|glass/i.test(m.name)) {
