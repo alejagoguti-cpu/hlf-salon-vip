@@ -158,7 +158,23 @@ const model = new THREE.Group();
   const prog = modelFiles.map(() => ({ l: 0, t: 1 }));
   const upd = () => { const l = prog.reduce((s, p) => s + p.l, 0), t = prog.reduce((s, p) => s + p.t, 0); const p = Math.min(1, l / t); $('loadbar').style.width = (p * 100).toFixed(0) + '%'; $('loadtxt').textContent = `Cargando modelo… ${(p * 100).toFixed(0)}%`; };
   const parts = await Promise.all(modelFiles.map((f, i) => new Promise((res, rej) => loader.load(f, (g) => res(g.scene), (e) => { if (e.total) { prog[i] = { l: e.loaded, t: e.total }; upd(); } }, rej))));
-  parts.forEach((p) => model.add(p));
+  // zonas sin luz natural (solo downlights): más intensidad en su luz horneada (factor lineal)
+  const REFUERZO = { 'zona_1_juntas': 2.6 };
+  parts.forEach((p, i) => {
+    const k = Object.entries(REFUERZO).find(([n]) => modelFiles[i].includes(n));
+    if (k) {
+      const g = Math.pow(k[1], 1 / 2.2);
+      p.traverse((o) => {
+        if (!o.isMesh) return;
+        for (const name of ['color', 'color_1']) {
+          const a = o.geometry.attributes[name]; if (!a) continue;
+          for (let j = 0; j < a.count; j++) { a.setX(j, Math.min(1, a.getX(j) * g)); a.setY(j, Math.min(1, a.getY(j) * g)); a.setZ(j, Math.min(1, a.getZ(j) * g)); }
+          a.needsUpdate = true;
+        }
+      });
+    }
+    model.add(p);
+  });
 }
 scene.add(model);
 
