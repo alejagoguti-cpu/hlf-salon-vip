@@ -291,7 +291,25 @@ if (!SOLO_INTERIOR) scene.add(patio);
 
 $('loadtxt').textContent = 'Cargando árboles…';
 // Árboles reales (Poly Haven island_tree_02) en las 40 materas de la terraza: geometría compartida
-if (!SOLO_INTERIOR) try {
+// árboles reales con viento (también en el gemelo: se ven por los ventanales)
+const windU = { value: 0 };
+function addWind(m) {
+  m.onBeforeCompile = (sh) => {
+    sh.uniforms.uWind = windU;
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nuniform float uWind;')
+      .replace('#include <begin_vertex>', `#include <begin_vertex>
+        float hW = max(transformed.y - 0.6, 0.0);
+        vec4 wp = modelMatrix * vec4(transformed, 1.0);
+        float ph = wp.x * 0.35 + wp.z * 0.27;
+        float sway = sin(uWind * 1.3 + ph) * 0.045 + sin(uWind * 2.9 + ph * 2.1) * 0.02;
+        float flut = sin(uWind * 7.0 + wp.x * 3.1 + wp.y * 2.3 + wp.z * 2.7) * 0.012;
+        transformed.x += (sway + flut) * hW;
+        transformed.z += (sway * 0.6 - flut) * hW;
+        transformed.y += flut * 0.4 * hW;`);
+  };
+  m.customProgramCacheKey = () => 'viento';
+}
+if (!SOLO_INTERIOR || GEMELO) try {
   const [tree, spots] = await Promise.all([
     new Promise((res, rej) => loader.load('model/arbol.glb', (g) => res(g.scene), undefined, rej)),
     fetch('data/trees.json').then((r) => r.json()),
@@ -302,6 +320,7 @@ if (!SOLO_INTERIOR) try {
     const m = o.material;
     if (m.map || m.alphaMap) { m.alphaTest = 0.45; m.transparent = false; }
     m.side = THREE.DoubleSide;
+    addWind(m);
   });
   spots.forEach((t, i) => {
     const g = new THREE.Group();
@@ -557,7 +576,7 @@ function setEnv(interior) {
     scene.environment = interior ? envInterior : (isNight ? (envNight || envSky) : envSky);
     scene.environmentIntensity = isNight ? 0.12 : (interior ? 0.35 : 0.5);
     renderer.toneMappingExposure = isNight ? 0.5 : 0.9;
-    lampMats.forEach((m) => (m.emissiveIntensity = isNight ? 9 : 1.5));
+    lampMats.forEach((m) => (m.emissiveIntensity = isNight ? 14 : 7));
     bloom.strength = isNight ? 0.45 : 0.15;
     nightPool.forEach((l) => (l.intensity = 0));
     return;
@@ -964,7 +983,8 @@ renderer.setAnimationLoop(() => {
   if (tween) { yawT = yaw; pitchT = pitch; } else { const k = 1 - Math.exp(-dt * 9); yaw += (yawT - yaw) * k; pitch += (pitchT - pitch) * k; }
   camera.rotation.set(pitch, yaw, 0);
 
-  const useComposer = PERF.bloom || !!aoPass;
+  windU.value += dt;
+  const useComposer = true; // siempre con etalonaje (filtros tipo render de arquitectura)
   if (useComposer) {
     composer.render();
   } else {
