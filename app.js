@@ -19,6 +19,7 @@ const MOBILE = matchMedia('(pointer: coarse)').matches || /Android|iPhone|iPad|M
 const PERF = MOBILE
   ? { dpr: Math.min(window.devicePixelRatio || 1, 1.35), shadow: 512, ao: false, bloom: false, detail: false, pool: 4, aniso: 2 }
   : { dpr: Math.min(window.devicePixelRatio || 1, 1.5), shadow: 2048, ao: true, bloom: true, detail: false, pool: 14, aniso: 16 };
+if (new URLSearchParams(location.search).has('gemelo')) { PERF.ao = false; PERF.shadow = 256; PERF.dpr = Math.min(PERF.dpr, 1.25); PERF.aniso = Math.min(PERF.aniso, 8); }
 
 /* ---------- renderer ---------- */
 const canvas = $('scene');
@@ -29,6 +30,13 @@ const renderer = new THREE.WebGLRenderer({
   logarithmicDepthBuffer: !MOBILE
 });
 renderer.setPixelRatio(PERF.dpr);
+// si el navegador se queda sin memoria de video, no quedar en negro: recargar en el mismo punto del recorrido
+canvas.addEventListener('webglcontextlost', (e) => {
+  e.preventDefault();
+  const q = new URLSearchParams(location.search); q.set('v', String((typeof cur === 'number' ? cur : 0) + 1));
+  try { sessionStorage.setItem('hlf-recuperado', '1'); } catch {}
+  setTimeout(() => location.replace(location.pathname + '?' + q.toString()), 300);
+}, false);
 renderer.setSize(innerWidth, innerHeight);
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -227,7 +235,7 @@ model.traverse((o) => {
   o.castShadow = true; o.receiveShadow = true;
   const mats = Array.isArray(o.material) ? o.material : [o.material];
   for (const m of mats) {
-    if (m.map) m.map.anisotropy = renderer.capabilities.getMaxAnisotropy();
+    if (m.map) m.map.anisotropy = Math.min(PERF.aniso, renderer.capabilities.getMaxAnisotropy());
     m.side = THREE.DoubleSide;
     // piedras pulidas: superficie lisa (el relieve generado las hacía ver martilladas) y reflejo controlado
     if (/marmol|calacatta|neolith|travertino|granit|dekton|porcelain/i.test(m.name)) { if (m.normalScale) m.normalScale.set(0.08, 0.08); m.envMapIntensity = 0.6; }
@@ -747,7 +755,7 @@ function tex(url, srgb) {
   if (texCache.has(url)) return texCache.get(url);
   const t = texLoader.load(url);
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
-  t.anisotropy = renderer.capabilities.getMaxAnisotropy();
+  t.anisotropy = Math.min(PERF.aniso, renderer.capabilities.getMaxAnisotropy());
   if (srgb) t.colorSpace = THREE.SRGBColorSpace;
   texCache.set(url, t);
   return t;
