@@ -19,7 +19,7 @@ const MOBILE = matchMedia('(pointer: coarse)').matches || /Android|iPhone|iPad|M
 const PERF = MOBILE
   ? { dpr: Math.min(window.devicePixelRatio || 1, 1.35), shadow: 512, ao: false, bloom: false, detail: false, pool: 4, aniso: 2 }
   : { dpr: Math.min(window.devicePixelRatio || 1, 1.5), shadow: 2048, ao: true, bloom: true, detail: false, pool: 14, aniso: 16 };
-if (new URLSearchParams(location.search).has('gemelo')) { PERF.ao = false; PERF.shadow = 256; PERF.dpr = Math.min(PERF.dpr, 1.25); PERF.aniso = Math.min(PERF.aniso, 8); }
+if (new URLSearchParams(location.search).has('gemelo')) { PERF.ao = !MOBILE; PERF.shadow = 256; PERF.dpr = Math.min(PERF.dpr, 1.25); PERF.aniso = Math.min(PERF.aniso, 8); }
 
 /* ---------- renderer ---------- */
 const canvas = $('scene');
@@ -69,10 +69,11 @@ if (PERF.ao) try {
   const { N8AOPass } = await import('https://cdn.jsdelivr.net/npm/n8ao@1.9.4/dist/N8AO.js');
   aoPass = new N8AOPass(scene, camera, innerWidth, innerHeight);
   aoPass.setDisplayMode && aoPass.setDisplayMode('Combined');
-  aoPass.configuration.aoRadius = 0.6;
+  aoPass.configuration.aoRadius = GEMELO ? 0.35 : 0.6;
   aoPass.configuration.distanceFalloff = 0.5;
   aoPass.configuration.intensity = 2.2;
   aoPass.configuration.halfRes = true;
+  aoPass.configuration.gammaCorrection = false; // el OutputPass ya corrige gamma (si no, la imagen se lava)
   composer.addPass(aoPass);
 } catch (e) { console.warn('AO no disponible', e); }
 const bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.25, 0.6, 0.92);
@@ -86,7 +87,7 @@ const grade = new ShaderPass({
     tDiffuse: { value: null },
     uRes: { value: new THREE.Vector2(innerWidth, innerHeight) },
     uWarm: { value: 0.035 }, uLift: { value: 0.035 }, uGain: { value: 1.06 },
-    uContrast: { value: 0.12 }, uSat: { value: 0.92 }, uSharp: { value: 0.35 }, uVig: { value: 0.18 },
+    uContrast: { value: 0.12 }, uSat: { value: 0.92 }, uSharp: { value: 0.0 }, uVig: { value: 0.18 },
   },
   vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
   fragmentShader: `
@@ -350,6 +351,84 @@ if (!SOLO_INTERIOR || GEMELO) try {
     scene.add(g);
   });
 } catch (e) { console.warn('Árboles no cargados', e); }
+
+// ---------- montaje de mesas (vajilla Plaza Café + sombras de contacto) — solo gemelo ----------
+if (GEMELO) try {
+  const mesas = await fetch('data/mesas.json').then((r) => r.json());
+  const tl = new THREE.TextureLoader();
+  const menuTex = tl.load('brand/menu_plaza_cafe.jpg'); menuTex.colorSpace = THREE.SRGBColorSpace; menuTex.anisotropy = 8;
+  // sombra de contacto: degradado radial suave
+  const sc = document.createElement('canvas'); sc.width = sc.height = 128; const sg = sc.getContext('2d');
+  const gr = sg.createRadialGradient(64, 64, 0, 64, 64, 64); gr.addColorStop(0, 'rgba(0,0,0,0.75)'); gr.addColorStop(0.45, 'rgba(0,0,0,0.35)'); gr.addColorStop(1, 'rgba(0,0,0,0)');
+  sg.fillStyle = gr; sg.fillRect(0, 0, 128, 128);
+  const shTex = new THREE.CanvasTexture(sc);
+  const shMat = new THREE.MeshBasicMaterial({ map: shTex, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -8, toneMapped: false });
+  const shGeo = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
+  const lathe = (pts, seg = 40) => new THREE.LatheGeometry(pts.map(([r, y]) => new THREE.Vector2(r, y)), seg);
+  const porc = new THREE.MeshPhysicalMaterial({ color: 0xf6f3ee, roughness: 0.18, clearcoat: 0.6, clearcoatRoughness: 0.1, side: THREE.DoubleSide });
+  const coffee = new THREE.MeshStandardMaterial({ color: 0x3a2315, roughness: 0.15 });
+  const steel = new THREE.MeshStandardMaterial({ color: 0xd8d8d8, metalness: 1, roughness: 0.22 });
+  const linen = new THREE.MeshStandardMaterial({ color: 0xe9e2d6, roughness: 0.9 });
+  const glass = new THREE.MeshPhysicalMaterial({ color: 0xffffff, roughness: 0.03, metalness: 0, transparent: true, opacity: 0.22, side: THREE.DoubleSide, depthWrite: false });
+  const water = new THREE.MeshPhysicalMaterial({ color: 0xdfeff2, roughness: 0.05, transparent: true, opacity: 0.35, depthWrite: false });
+  const menuMat = new THREE.MeshStandardMaterial({ map: menuTex, roughness: 0.6, side: THREE.DoubleSide });
+  const G = {
+    plate: lathe([[0, 0], [0.085, 0], [0.09, 0.004], [0.128, 0.017], [0.132, 0.02], [0.128, 0.02], [0.088, 0.008], [0, 0.006]]),
+    saucer: lathe([[0, 0], [0.05, 0], [0.055, 0.003], [0.075, 0.012], [0.078, 0.014], [0.074, 0.014], [0.052, 0.006], [0, 0.005]]),
+    cup: lathe([[0, 0.004], [0.025, 0.004], [0.034, 0.014], [0.041, 0.062], [0.043, 0.066], [0.039, 0.066], [0.036, 0.018], [0.022, 0.011], [0, 0.011]]),
+    coffee: new THREE.CircleGeometry(0.036, 32).rotateX(-Math.PI / 2),
+    handle: new THREE.TorusGeometry(0.016, 0.0045, 8, 20, Math.PI * 1.1),
+    glass: lathe([[0, 0], [0.03, 0], [0.034, 0.12], [0.031, 0.12], [0.027, 0.006], [0, 0.006]], 32),
+    water: new THREE.CylinderGeometry(0.029, 0.026, 0.075, 24),
+    fork: new THREE.BoxGeometry(0.012, 0.004, 0.185), knife: new THREE.BoxGeometry(0.016, 0.003, 0.2),
+    napkin: new THREE.BoxGeometry(0.11, 0.006, 0.19),
+    tent: new THREE.PlaneGeometry(0.1, 0.17),
+    flat: new THREE.PlaneGeometry(0.13, 0.22).rotateX(-Math.PI / 2),
+  };
+  const deco = new THREE.Group(); deco.name = 'montaje_mesas'; scene.add(deco);
+  scene.add(new THREE.HemisphereLight(0xfff3e4, 0x7a6552, 2.2)); // solo ilumina la vajilla: el resto usa luz horneada
+  const add = (geo, mat, x, y, z, ry = 0, parent = deco) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.rotation.y = ry; parent.add(m); return m; };
+  const shadow = (x, y, z, sx, sz, op = 1) => { const m = add(shGeo, shMat, x, y + 0.0015, z); m.scale.set(sx, 1, sz); m.renderOrder = 2; if (op !== 1) { m.material = shMat.clone(); m.material.opacity = op; } return m; };
+  const cupSet = (x, y, z, ry) => {
+    shadow(x, y, z, 0.22, 0.22);
+    add(G.saucer, porc, x, y, z); add(G.cup, porc, x, y + 0.004, z);
+    add(G.coffee, coffee, x, y + 0.058, z);
+    const h = add(G.handle, porc, x + Math.cos(ry) * 0.043, y + 0.042, z - Math.sin(ry) * 0.043, ry); h.rotation.z = -Math.PI / 2;
+  };
+  const glassSet = (x, y, z) => { shadow(x, y, z, 0.12, 0.12, 0.6); add(G.water, water, x, y + 0.042, z); add(G.glass, glass, x, y, z); };
+  const setting = (t, along, side, axisX, withCup) => {
+    const off = (axisX ? t.d : t.w) / 2 - 0.17; // del centro hacia el borde donde se sienta la persona
+    const P = (a, s) => (axisX ? [t.x + a, t.z + s] : [t.x + s, t.z + a]);
+    const face = axisX ? (side > 0 ? 0 : Math.PI) : (side > 0 ? Math.PI / 2 : -Math.PI / 2);
+    const y = t.y + 0.002;
+    let [x, z] = P(along, side * off); shadow(x, y, z, 0.36, 0.36); add(G.plate, porc, x, y, z);
+    [x, z] = P(along - 0.16, side * off); add(G.fork, steel, x, y + 0.003, z, axisX ? 0 : Math.PI / 2);
+    [x, z] = P(along + 0.16, side * off); add(G.knife, steel, x, y + 0.002, z, axisX ? 0 : Math.PI / 2);
+    [x, z] = P(along - 0.23, side * off); shadow(x, y, z, 0.16, 0.24, 0.5); add(G.napkin, linen, x, y + 0.003, z, axisX ? 0 : Math.PI / 2);
+    [x, z] = P(along + 0.14, side * (off - 0.15)); glassSet(x, y, z);
+    if (withCup) { [x, z] = P(along + 0.01, side * (off - 0.2)); cupSet(x, y, z, face); }
+  };
+  const tent = (x, y, z, ry) => {
+    shadow(x, y, z, 0.16, 0.12, 0.7);
+    const g = new THREE.Group(); g.position.set(x, y, z); g.rotation.y = ry; deco.add(g);
+    for (const s of [1, -1]) { const p = add(G.tent, menuMat, 0, 0.082, s * 0.022, s < 0 ? Math.PI : 0, g); p.rotation.x = -s * 0.27; }
+  };
+  const flatMenu = (x, y, z, ry) => { shadow(x, y, z, 0.18, 0.26, 0.5); add(G.flat, menuMat, x, y + 0.004, z, ry); };
+  for (const t of mesas) {
+    const y = t.y + 0.002;
+    if (/calacatta|marm|mármol/i.test(t.mat) && !t.round) {
+      const axisX = t.w >= t.d; const L = Math.max(t.w, t.d);
+      const n = Math.max(1, Math.round(L / 0.62));
+      for (let i = 0; i < n; i++) { const a = (i + 0.5) * (L / n) - L / 2; setting(t, a, 1, axisX, i % 2 === 0); setting(t, a, -1, axisX, i % 2 === 1); }
+      if (L >= 1.1) tent(axisX ? t.x + L / 2 - 0.09 : t.x, y, axisX ? t.z : t.z + L / 2 - 0.09, axisX ? Math.PI / 2 : 0);
+    } else if (t.round && t.w > 0.8) {
+      setting(t, 0, 1, true, true); setting(t, 0, -1, true, false);
+    } else {
+      cupSet(t.x + 0.1, y, t.z + 0.06, 0.4); flatMenu(t.x - 0.1, y, t.z - 0.04, 0.35);
+    }
+  }
+  console.log('Montaje de mesas:', mesas.length, 'mesas,', deco.children.length, 'piezas');
+} catch (e) { console.warn('Montaje de mesas no cargado', e); }
 
 const box = new THREE.Box3().setFromObject(model);
 sun.position.set(box.min.x - 15, 28, box.max.z + 18);
