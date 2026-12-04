@@ -581,6 +581,52 @@ if (GEMELO) try {
   console.log('Ambientación:', mesas.length, 'superficies,', deco.children.length, 'piezas');
 } catch (e) { console.warn('Ambientación no cargada', e); }
 
+// ---------- PERSONAS (RenderPeople, animadas) — parte de la capa Ambientación ----------
+if (GEMELO) try {
+  const gente = new THREE.Group(); gente.name = 'gente'; scene.add(gente); window.gente = gente; gente.visible = deco.visible;
+  const PISO = 0.15;
+  const cargar = (f) => new Promise((res, rej) => loader.load('model/gente/' + f, res, undefined, rej));
+  const mixers = []; const caminantes = [];
+  const sombra = (() => { const c = document.createElement('canvas'); c.width = c.height = 128; const g = c.getContext('2d');
+    const gr = g.createRadialGradient(64, 64, 0, 64, 64, 64); gr.addColorStop(0, 'rgba(0,0,0,0.6)'); gr.addColorStop(0.5, 'rgba(0,0,0,0.25)'); gr.addColorStop(1, 'rgba(0,0,0,0)'); g.fillStyle = gr; g.fillRect(0, 0, 128, 128);
+    return new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(c), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -8, toneMapped: false }); })();
+  const preparar = (gltf, enSitio) => {
+    const root = gltf.scene;
+    root.traverse((o) => { if (o.isMesh) { o.frustumCulled = false; o.material.envMapIntensity = 0.8; } });
+    // escala real 1,75 m aprox. y pies en el piso
+    const b = new THREE.Box3().setFromObject(root); const h = b.max.y - b.min.y; const k = h > 0.1 ? 1.74 / h : 1; root.scale.setScalar(k);
+    const b2 = new THREE.Box3().setFromObject(root); root.position.y = -b2.min.y; root.position.x = -(b2.min.x + b2.max.x) / 2; root.position.z = -(b2.min.z + b2.max.z) / 2;
+    const clip = gltf.animations[0];
+    if (clip && enSitio) { // quitar el avance del hueso raíz: el desplazamiento lo da el recorrido
+      const t = clip.tracks.find((tr) => tr.name.endsWith('.position'));
+      if (t) { const v = t.values; const x0 = v[0], z0 = v[2]; for (let i = 0; i < v.length; i += 3) { v[i] = x0; v[i + 2] = z0; } }
+    }
+    const holder = new THREE.Group(); holder.add(root);
+    const sh = new THREE.Mesh(new THREE.PlaneGeometry(0.7, 0.7).rotateX(-Math.PI / 2), sombra); sh.position.y = 0.004; holder.add(sh);
+    if (clip) { const mx = new THREE.AnimationMixer(root); mx.clipAction(clip).play(); mixers.push(mx); }
+    return holder;
+  };
+  const [nathan, sophia] = await Promise.all([cargar('rp_nathan_animated_003_walking.glb'), cargar('rp_sophia_animated_003_idling.glb')]);
+  // Nathan camina por el pasillo junto al ventanal, ida y vuelta
+  const n1 = preparar(nathan, true); gente.add(n1);
+  caminantes.push({ obj: n1, a: new THREE.Vector3(8.2, PISO, -0.8), b: new THREE.Vector3(21.5, PISO, -0.8), v: 1.15, t: 0.15 });
+  // Sophia de pie en la barra, mirando la isla
+  const s1 = preparar(sophia, false); s1.position.set(22.85, PISO, -3.45); s1.rotation.y = Math.PI / 2; gente.add(s1);
+  window.genteTick = (dt) => {
+    if (!gente.visible) return;
+    for (const m of mixers) m.update(dt);
+    for (const c of caminantes) {
+      const L = c.a.distanceTo(c.b); c.t = (c.t + (dt * c.v) / (2 * L)) % 1;
+      const ida = c.t < 0.5; const f = ida ? c.t * 2 : 2 - c.t * 2;
+      c.obj.position.lerpVectors(c.a, c.b, f);
+      const d = ida ? c.b.clone().sub(c.a) : c.a.clone().sub(c.b);
+      const target = Math.atan2(d.x, d.z); let diff = target - c.obj.rotation.y; diff = Math.atan2(Math.sin(diff), Math.cos(diff));
+      c.obj.rotation.y += diff * Math.min(1, dt * 4);
+    }
+  };
+  console.log('Personas: 2 cargadas');
+} catch (e) { console.warn('Personas no cargadas', e); }
+
 // ---------- LUZ WEB (sin hornear): la luz sale del hueco de cada bala → haz hacia abajo → charco donde cae; tiras LED con resplandor ----------
 const luzWeb = { glow: null, core: null, beam: null, pool: null };
 if (GEMELO) try {
@@ -1272,7 +1318,7 @@ renderer.setAnimationLoop(() => {
   if (tween) { yawT = yaw; pitchT = pitch; } else { const k = 1 - Math.exp(-dt * 9); yaw += (yawT - yaw) * k; pitch += (pitchT - pitch) * k; }
   camera.rotation.set(pitch, yaw, 0);
 
-  windU.value += dt;
+  windU.value += dt; if (window.genteTick) window.genteTick(dt);
   const useComposer = true; // siempre con etalonaje (filtros tipo render de arquitectura)
   if (useComposer) {
     composer.render();
