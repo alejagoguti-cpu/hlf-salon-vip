@@ -45,7 +45,7 @@ renderer.shadowMap.enabled = !MOBILE;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
 const scene = new THREE.Scene();
-const camera = new THREE.PerspectiveCamera(56, innerWidth / innerHeight, 0.2, 250);
+const camera = new THREE.PerspectiveCamera(56, innerWidth / innerHeight, 0.2, GEMELO ? 60 : 250); // lejano corto = más precisión de profundidad (menos parpadeo)
 camera.rotation.order = 'YXZ';
 
 const pmrem = new THREE.PMREMGenerator(renderer);
@@ -414,7 +414,62 @@ if (GEMELO) try {
     for (const s of [1, -1]) { const p = add(G.tent, menuMat, 0, 0.082, s * 0.022, s < 0 ? Math.PI : 0, g); p.rotation.x = -s * 0.27; }
   };
   const flatMenu = (x, y, z, ry) => { shadow(x, y, z, 0.18, 0.26, 0.5); add(G.flat, menuMat, x, y + 0.004, z, ry); };
+  // ---- sala de juntas: portátiles, iPads, libretas, bolígrafos y vasos de agua ----
+  const scr = (hue) => { const c = document.createElement('canvas'); c.width = 256; c.height = 170; const g = c.getContext('2d');
+    const bg = g.createLinearGradient(0, 0, 256, 170); bg.addColorStop(0, hue[0]); bg.addColorStop(1, hue[1]); g.fillStyle = bg; g.fillRect(0, 0, 256, 170);
+    g.fillStyle = 'rgba(255,255,255,0.85)'; g.fillRect(14, 14, 120, 10); g.fillStyle = 'rgba(255,255,255,0.35)';
+    for (let i = 0; i < 5; i++) g.fillRect(14, 40 + i * 16, 90 + ((i * 37) % 60), 6);
+    g.fillStyle = 'rgba(255,255,255,0.18)'; g.fillRect(150, 40, 92, 100); g.fillStyle = 'rgba(214,180,120,0.9)'; for (let i = 0; i < 4; i++) g.fillRect(160 + i * 20, 120 - i * 18, 12, 18 + i * 18);
+    const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t; };
+  const screenA = new THREE.MeshBasicMaterial({ map: scr(['#0d2a4a', '#13426e']), toneMapped: true });
+  const screenB = new THREE.MeshBasicMaterial({ map: scr(['#1d1d22', '#3a3f4a']), toneMapped: true });
+  const alu = new THREE.MeshStandardMaterial({ color: 0xbfc2c7, metalness: 0.9, roughness: 0.32 });
+  const darkGlass = new THREE.MeshStandardMaterial({ color: 0x111114, metalness: 0.3, roughness: 0.15 });
+  const keys = new THREE.MeshStandardMaterial({ color: 0x2a2b2e, roughness: 0.7 });
+  const cover = new THREE.MeshStandardMaterial({ color: 0x2b2522, roughness: 0.75 });
+  const paper = new THREE.MeshStandardMaterial({ color: 0xf2efe8, roughness: 0.95 });
+  const penMat = new THREE.MeshStandardMaterial({ color: 0x15171c, metalness: 0.6, roughness: 0.3 });
+  const laptop = (x, y, z, ry) => {
+    const g = new THREE.Group(); g.position.set(x, y, z); g.rotation.y = ry; deco.add(g);
+    shadow(x, y, z, 0.42, 0.34);
+    add(new THREE.BoxGeometry(0.31, 0.012, 0.215), alu, 0, 0.006, 0, 0, g);
+    add(new THREE.BoxGeometry(0.27, 0.002, 0.1), keys, 0, 0.0125, -0.02, 0, g);
+    const lid = new THREE.Group(); lid.position.set(0, 0.012, -0.107); lid.rotation.x = -0.32; g.add(lid);
+    add(new THREE.BoxGeometry(0.31, 0.205, 0.006), alu, 0, 0.1025, -0.003, 0, lid);
+    add(new THREE.PlaneGeometry(0.285, 0.18), screenA, 0, 0.104, 0.0005, 0, lid);
+  };
+  const ipad = (x, y, z, ry) => {
+    shadow(x, y, z, 0.3, 0.24, 0.7);
+    const g = new THREE.Group(); g.position.set(x, y, z); g.rotation.y = ry; deco.add(g);
+    add(new THREE.BoxGeometry(0.178, 0.007, 0.248), darkGlass, 0, 0.0035, 0, 0, g);
+    add(new THREE.PlaneGeometry(0.165, 0.235).rotateX(-Math.PI / 2), screenB, 0, 0.0072, 0, 0, g);
+  };
+  const notebook = (x, y, z, ry) => {
+    shadow(x, y, z, 0.22, 0.28, 0.6);
+    const g = new THREE.Group(); g.position.set(x, y, z); g.rotation.y = ry; deco.add(g);
+    add(new THREE.BoxGeometry(0.148, 0.004, 0.21), cover, 0, 0.002, 0, 0, g);
+    add(new THREE.BoxGeometry(0.142, 0.008, 0.204), paper, 0.002, 0.008, 0, 0, g);
+    add(new THREE.BoxGeometry(0.148, 0.004, 0.21), cover, 0, 0.014, 0, 0, g);
+    const pen = add(new THREE.CylinderGeometry(0.0045, 0.0045, 0.14, 12).rotateZ(Math.PI / 2), penMat, 0.1, 0.0045, 0.03, 0.35, g);
+  };
+  const juntas = (t) => {
+    const y = t.y + 0.002; const axisZ = t.d >= t.w; const L = Math.max(t.w, t.d); const half = Math.min(t.w, t.d) / 2;
+    const n = Math.max(2, Math.round(L / 0.8));
+    for (let i = 0; i < n; i++) {
+      const a = (i + 0.5) * (L / n) - L / 2;
+      for (const s of [1, -1]) {
+        const k = i * 2 + (s > 0 ? 0 : 1);
+        const P = (along, toCenter) => (axisZ ? [t.x + s * (half - toCenter), t.z + along] : [t.x + along, t.z + s * (half - toCenter)]);
+        const ry = axisZ ? (s > 0 ? Math.PI / 2 : -Math.PI / 2) : (s > 0 ? 0 : Math.PI); // frente hacia la persona
+        let [x, z] = P(a, 0.22);
+        if (k % 3 === 1) ipad(x, y, z, ry + 0.12); else laptop(x, y, z, ry);
+        [x, z] = P(a + 0.25, 0.16); notebook(x, y, z, ry - 0.15);
+        [x, z] = P(a - 0.24, 0.12); glassSet(x, y, z);
+      }
+    }
+  };
   for (const t of mesas) {
+    if (t.juntas) { juntas(t); continue; }
     const y = t.y + 0.002;
     if (/calacatta|marm|mármol/i.test(t.mat) && !t.round) {
       const axisX = t.w >= t.d; const L = Math.max(t.w, t.d);
