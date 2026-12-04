@@ -179,6 +179,7 @@ const model = new THREE.Group();
       if (!o.isMesh) return;
       (Array.isArray(o.material) ? o.material : [o.material]).forEach((m) => {
         if (m.userData.solWeb) return; m.userData.solWeb = true; m.side = THREE.DoubleSide;
+        if (/^(frontcolor|backcolor)$/i.test(m.name || "")) { m.visible = false; return; } // árboles/arbustos de bola sin material (SketchUp por defecto)
         m.onBeforeCompile = (sh) => {
           sh.uniforms.uSolT = solTerraza.sol; sh.uniforms.uAmbT = solTerraza.amb; sh.uniforms.uSolDir = solTerraza.dir;
           sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform float uSolT; uniform float uAmbT; uniform vec3 uSolDir;')
@@ -199,7 +200,7 @@ scene.add(model);
 let BAKED = null;
 const ceilU = { value: 1.0 };
 const telaK = { value: 0.3 }; // luz propia de las poltronas
-const solTerraza = { sol: { value: 1.1 }, amb: { value: 0.45 }, dir: { value: new THREE.Vector3(-0.45, 0.8, 0.4) } }; // terraza: sol y cielo calculados // luz web sobre el cielo raso (sin hornear)
+const solTerraza = { sol: { value: 0.75 }, amb: { value: 0.38 }, dir: { value: new THREE.Vector3(-0.45, 0.8, 0.4) } }; // terraza: sol y cielo calculados // luz web sobre el cielo raso (sin hornear)
 const bakeK = { value: 1 };
 try {
   const meta = await fetch(GEMELO ? 'data/luz_zonas.json' : 'data/luz.json').then((r) => (r.ok ? r.json() : null));
@@ -245,7 +246,7 @@ if (BAKED) for (const o of BAKED.meshes) {
 }
 function applyBake(night) {
   ceilU.value = night ? 0.7 : 1.0;
-  solTerraza.sol.value = night ? 0 : 1.1; solTerraza.amb.value = night ? 0.06 : 0.45;
+  solTerraza.sol.value = night ? 0 : 0.75; solTerraza.amb.value = night ? 0.06 : 0.38;
   if (!BAKED) return;
   // de día el sol por los ventanales lavaba el piso: tono más contenido, como el diseño oscuro del SketchUp
   bakeK.value = (night ? 1.6 : 2.6) / (night ? (BAKED.meta.night || BAKED.meta.day) : BAKED.meta.day);
@@ -285,7 +286,7 @@ model.traverse((o) => {
     m.shadowSide = THREE.DoubleSide;
     if (m.transparent && m.opacity > 0.95 && !m.alphaMap) m.transparent = false;
     if (/vidrio|glass/i.test(m.name)) {
-      o.castShadow = false; m.metalness = 0; m.roughness = 0.03; m.envMapIntensity = 1.6;
+      o.castShadow = false; m.metalness = 0; m.roughness = 0.14; m.envMapIntensity = 0.35;
       if (false && m.isMeshPhysicalMaterial) { m.transmission = 1; m.ior = 1.52; m.thickness = 0.008; m.transparent = false; m.opacity = 1; m.specularIntensity = 1; m.color.set(0xf2f6f5); }
       else { m.transparent = true; m.opacity = 0.14; m.depthWrite = false; if (m.isMeshPhysicalMaterial) { m.transmission = 0; m.clearcoat = 1; m.clearcoatRoughness = 0.02; } }
     }
