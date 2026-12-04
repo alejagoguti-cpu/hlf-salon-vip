@@ -352,68 +352,124 @@ if (!SOLO_INTERIOR || GEMELO) try {
   });
 } catch (e) { console.warn('Árboles no cargados', e); }
 
-// ---------- montaje de mesas (vajilla Plaza Café + sombras de contacto) — solo gemelo ----------
+// ---------- AMBIENTACIÓN (capa encendible): comida de la carta Plaza Café, bebidas, QR, oficina en juntas, barra ----------
+const deco = new THREE.Group(); deco.name = 'ambientacion';
 if (GEMELO) try {
   const mesas = await fetch('data/mesas.json').then((r) => r.json());
-  const tl = new THREE.TextureLoader();
-  const menuTex = tl.load('brand/menu_plaza_cafe.jpg'); menuTex.colorSpace = THREE.SRGBColorSpace; menuTex.anisotropy = 8;
-  // sombra de contacto: degradado radial suave
+  scene.add(deco);
+  scene.add(new THREE.HemisphereLight(0xfff3e4, 0x7a6552, 2.2)); // solo afecta la ambientación: el resto usa luz horneada
+  // sombra de contacto
   const sc = document.createElement('canvas'); sc.width = sc.height = 128; const sg = sc.getContext('2d');
   const gr = sg.createRadialGradient(64, 64, 0, 64, 64, 64); gr.addColorStop(0, 'rgba(0,0,0,0.75)'); gr.addColorStop(0.45, 'rgba(0,0,0,0.35)'); gr.addColorStop(1, 'rgba(0,0,0,0)');
   sg.fillStyle = gr; sg.fillRect(0, 0, 128, 128);
-  const shTex = new THREE.CanvasTexture(sc);
-  const shMat = new THREE.MeshBasicMaterial({ map: shTex, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -8, toneMapped: false });
+  const shMat = new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(sc), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -8, toneMapped: false });
   const shGeo = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
-  const lathe = (pts, seg = 40) => new THREE.LatheGeometry(pts.map(([r, y]) => new THREE.Vector2(r, y)), seg);
-  const porc = new THREE.MeshPhysicalMaterial({ color: 0xf6f3ee, roughness: 0.18, clearcoat: 0.6, clearcoatRoughness: 0.1, side: THREE.DoubleSide });
-  const coffee = new THREE.MeshStandardMaterial({ color: 0x3a2315, roughness: 0.15 });
-  const steel = new THREE.MeshStandardMaterial({ color: 0xd8d8d8, metalness: 1, roughness: 0.22 });
-  const linen = new THREE.MeshStandardMaterial({ color: 0xe9e2d6, roughness: 0.9 });
-  const glass = new THREE.MeshPhysicalMaterial({ color: 0xffffff, roughness: 0.03, metalness: 0, transparent: true, opacity: 0.22, side: THREE.DoubleSide, depthWrite: false });
-  const water = new THREE.MeshPhysicalMaterial({ color: 0xdfeff2, roughness: 0.05, transparent: true, opacity: 0.35, depthWrite: false });
-  const menuMat = new THREE.MeshStandardMaterial({ map: menuTex, roughness: 0.6, side: THREE.DoubleSide });
+  const lathe = (pts, seg = 36) => new THREE.LatheGeometry(pts.map(([r, y]) => new THREE.Vector2(r, y)), seg);
+  const std = (color, rough = 0.6, extra = {}) => new THREE.MeshStandardMaterial({ color, roughness: rough, ...extra });
+  const M = {
+    porc: new THREE.MeshPhysicalMaterial({ color: 0xf6f3ee, roughness: 0.18, clearcoat: 0.6, clearcoatRoughness: 0.1, side: THREE.DoubleSide }),
+    steel: std(0xd8d8d8, 0.22, { metalness: 1 }), iron: std(0x1b1b1c, 0.5, { metalness: 0.6 }),
+    linen: std(0xe9e2d6, 0.9), coffee: std(0x3a2315, 0.15), milk: std(0xc9a27a, 0.3),
+    glass: new THREE.MeshPhysicalMaterial({ color: 0xffffff, roughness: 0.03, transparent: true, opacity: 0.2, side: THREE.DoubleSide, depthWrite: false }),
+    water: new THREE.MeshPhysicalMaterial({ color: 0xdfeff2, roughness: 0.05, transparent: true, opacity: 0.35, depthWrite: false }),
+    oj: std(0xf29a1d, 0.25, { transparent: true, opacity: 0.92 }), lulo: std(0xc9c24a, 0.3, { transparent: true, opacity: 0.9 }), fresa: std(0xd2414f, 0.3, { transparent: true, opacity: 0.92 }),
+    yolk: std(0xf6a600, 0.25), white: std(0xfbf8f0, 0.35), bread: std(0xc98b45, 0.75), crust: std(0x9b5a22, 0.7), cheese: std(0xf0d27a, 0.5),
+    ham: std(0xd88a8a, 0.55), lettuce: std(0x5f9a35, 0.6), tomato: std(0xc8331f, 0.4), hogao: std(0xb8401c, 0.5),
+    yog: std(0xf5f1e6, 0.4), granola: std(0xa8743c, 0.85), berry: std(0x8e1430, 0.3), mango: std(0xf2b12a, 0.4), kiwi: std(0x7dae2a, 0.45), papaya: std(0xf07a2a, 0.45),
+    cake: std(0xe8d3a8, 0.7), cream: std(0xfdf7ec, 0.5), choco: std(0x4a2a17, 0.45), wicker: std(0x8a6236, 0.9),
+    fries: std(0xe7b74c, 0.6), qr: null,
+  };
+  // QR (patrón) con marca Plaza Café
+  const qc = document.createElement('canvas'); qc.width = 128; qc.height = 160; const q = qc.getContext('2d');
+  q.fillStyle = '#fff'; q.fillRect(0, 0, 128, 160); q.fillStyle = '#111';
+  let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  for (let i = 0; i < 25; i++) for (let j = 0; j < 25; j++) if (rnd() > 0.52) q.fillRect(14 + i * 4, 14 + j * 4, 4, 4);
+  for (const [x, y] of [[14, 14], [86, 14], [14, 86]]) { q.fillStyle = '#111'; q.fillRect(x, y, 28, 28); q.fillStyle = '#fff'; q.fillRect(x + 4, y + 4, 20, 20); q.fillStyle = '#111'; q.fillRect(x + 8, y + 8, 12, 12); }
+  q.font = 'bold 15px sans-serif'; q.textAlign = 'center'; q.fillText('Plaza Café', 64, 138); q.font = '10px sans-serif'; q.fillText('Escanea la carta', 64, 152);
+  const qrTex = new THREE.CanvasTexture(qc); qrTex.colorSpace = THREE.SRGBColorSpace; M.qr = new THREE.MeshStandardMaterial({ map: qrTex, roughness: 0.4 });
+
   const G = {
     plate: lathe([[0, 0], [0.085, 0], [0.09, 0.004], [0.128, 0.017], [0.132, 0.02], [0.128, 0.02], [0.088, 0.008], [0, 0.006]]),
+    bowl: lathe([[0, 0], [0.04, 0], [0.065, 0.03], [0.072, 0.055], [0.068, 0.055], [0.06, 0.032], [0.036, 0.006], [0, 0.006]]),
     saucer: lathe([[0, 0], [0.05, 0], [0.055, 0.003], [0.075, 0.012], [0.078, 0.014], [0.074, 0.014], [0.052, 0.006], [0, 0.005]]),
     cup: lathe([[0, 0.004], [0.025, 0.004], [0.034, 0.014], [0.041, 0.062], [0.043, 0.066], [0.039, 0.066], [0.036, 0.018], [0.022, 0.011], [0, 0.011]]),
-    coffee: new THREE.CircleGeometry(0.036, 32).rotateX(-Math.PI / 2),
+    disc36: new THREE.CircleGeometry(0.036, 28).rotateX(-Math.PI / 2),
     handle: new THREE.TorusGeometry(0.016, 0.0045, 8, 20, Math.PI * 1.1),
-    glass: lathe([[0, 0], [0.03, 0], [0.034, 0.12], [0.031, 0.12], [0.027, 0.006], [0, 0.006]], 32),
-    water: new THREE.CylinderGeometry(0.029, 0.026, 0.075, 24),
+    tall: lathe([[0, 0], [0.03, 0], [0.034, 0.15], [0.031, 0.15], [0.027, 0.006], [0, 0.006]], 28),
     fork: new THREE.BoxGeometry(0.012, 0.004, 0.185), knife: new THREE.BoxGeometry(0.016, 0.003, 0.2),
     napkin: new THREE.BoxGeometry(0.11, 0.006, 0.19),
-    tent: new THREE.PlaneGeometry(0.1, 0.17),
-    flat: new THREE.PlaneGeometry(0.13, 0.22).rotateX(-Math.PI / 2),
+    pan: lathe([[0, 0], [0.07, 0], [0.078, 0.03], [0.074, 0.03], [0.066, 0.006], [0, 0.006]]),
+    sphere: new THREE.SphereGeometry(1, 16, 12), box: new THREE.BoxGeometry(1, 1, 1),
+    wedge: (() => { const s = new THREE.Shape(); s.moveTo(0, 0); s.lineTo(0.11, 0); s.lineTo(0, 0.11); s.lineTo(0, 0); return new THREE.ExtrudeGeometry(s, { depth: 1, bevelEnabled: false }).rotateX(-Math.PI / 2); })(),
+    cylinder: new THREE.CylinderGeometry(1, 1, 1, 24),
   };
-  const deco = new THREE.Group(); deco.name = 'montaje_mesas'; scene.add(deco);
-  scene.add(new THREE.HemisphereLight(0xfff3e4, 0x7a6552, 2.2)); // solo ilumina la vajilla: el resto usa luz horneada
   const add = (geo, mat, x, y, z, ry = 0, parent = deco) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.rotation.y = ry; parent.add(m); return m; };
-  const shadow = (x, y, z, sx, sz, op = 1) => { const m = add(shGeo, shMat, x, y + 0.0015, z); m.scale.set(sx, 1, sz); m.renderOrder = 2; if (op !== 1) { m.material = shMat.clone(); m.material.opacity = op; } return m; };
-  const cupSet = (x, y, z, ry) => {
-    shadow(x, y, z, 0.22, 0.22);
-    add(G.saucer, porc, x, y, z); add(G.cup, porc, x, y + 0.004, z);
-    add(G.coffee, coffee, x, y + 0.058, z);
-    const h = add(G.handle, porc, x + Math.cos(ry) * 0.043, y + 0.042, z - Math.sin(ry) * 0.043, ry); h.rotation.z = -Math.PI / 2;
+  const shadow = (x, y, z, sx, sz, op = 1, parent = deco) => { const m = add(shGeo, shMat, x, y + 0.0015, z, 0, parent); m.scale.set(sx, 1, sz); m.renderOrder = 2; if (op !== 1) { m.material = shMat.clone(); m.material.opacity = op; } return m; };
+  const blob = (g, mat, x, y, z, sx, sy, sz) => { const m = add(G.sphere, mat, x, y, z, 0, g); m.scale.set(sx, sy, sz); return m; };
+  const cube = (g, mat, x, y, z, sx, sy, sz, ry = 0) => { const m = add(G.box, mat, x, y, z, ry, g); m.scale.set(sx, sy, sz); return m; };
+
+  // --- platos de la carta (en coordenadas locales del plato; y=0 = mesa) ---
+  const FOOD = {
+    huevos: (g) => { add(G.pan, M.iron, 0, 0.002, 0, 0, g); const h = add(new THREE.CylinderGeometry(0.004, 0.004, 0.1, 8).rotateZ(Math.PI / 2), M.iron, 0.12, 0.026, 0, 0, g);
+      for (const [x, z] of [[-0.025, 0.012], [0.028, -0.012]]) { blob(g, M.white, x, 0.012, z, 0.038, 0.006, 0.032); blob(g, M.yolk, x + 0.004, 0.017, z, 0.014, 0.009, 0.014); }
+      for (let i = 0; i < 7; i++) blob(g, M.hogao, Math.cos(i * 2.4) * 0.05, 0.012, Math.sin(i * 2.4) * 0.05, 0.008, 0.005, 0.008); },
+    sandwich: (g) => { add(G.plate, M.porc, 0, 0, 0, 0, g);
+      for (const [x, r] of [[-0.035, 0.3], [0.03, -0.5]]) { const s = new THREE.Group(); s.position.set(x, 0.02, -0.01); s.rotation.y = r; g.add(s);
+        const b1 = add(G.wedge, M.bread, -0.04, 0, -0.04, 0, s); b1.scale.set(0.9, 0.012, 0.9);
+        const l = add(G.wedge, M.lettuce, -0.042, 0.012, -0.042, 0, s); l.scale.set(0.95, 0.006, 0.95);
+        const hm = add(G.wedge, M.ham, -0.04, 0.018, -0.04, 0, s); hm.scale.set(0.9, 0.01, 0.9);
+        const b2 = add(G.wedge, M.bread, -0.04, 0.028, -0.04, 0, s); b2.scale.set(0.9, 0.012, 0.9); }
+      for (let i = 0; i < 9; i++) cube(g, M.fries, 0.02 + (i % 3) * 0.012, 0.026 + Math.floor(i / 3) * 0.006, 0.06 + ((i * 7) % 5) * 0.006, 0.07, 0.009, 0.009, i * 0.7); },
+    parfait: (g) => { add(G.plate, M.porc, 0, 0, 0, 0, g);
+      const gl = add(lathe([[0, 0.02], [0.036, 0.02], [0.042, 0.11], [0.039, 0.11], [0.033, 0.026], [0, 0.026]], 24), M.glass, 0, 0, 0, 0, g);
+      const lay = (y, h, mat, r) => { const c = add(G.cylinder, mat, 0, y + h / 2, 0, 0, g); c.scale.set(r, h, r); };
+      lay(0.026, 0.028, M.yog, 0.034); lay(0.054, 0.016, M.granola, 0.036); lay(0.07, 0.026, M.yog, 0.038);
+      for (let i = 0; i < 8; i++) blob(g, i % 3 ? M.berry : M.mango, Math.cos(i * 0.8) * 0.022, 0.1, Math.sin(i * 0.8) * 0.022, 0.009, 0.009, 0.009); },
+    frutas: (g) => { add(G.plate, M.porc, 0, 0, 0, 0, g); add(G.bowl, M.porc, 0, 0.006, 0, 0, g);
+      const mats = [M.mango, M.papaya, M.kiwi, M.berry, M.tomato];
+      for (let i = 0; i < 22; i++) { const a = i * 2.39, r = 0.012 + (i % 5) * 0.009; cube(g, mats[i % mats.length], Math.cos(a) * r, 0.04 + (i % 3) * 0.008, Math.sin(a) * r, 0.016, 0.014, 0.016, a); } },
+    panes: (g) => { const b = add(lathe([[0, 0], [0.07, 0], [0.085, 0.045], [0.08, 0.045], [0.066, 0.006], [0, 0.006]], 20), M.wicker, 0, 0, 0, 0, g);
+      add(new THREE.CircleGeometry(0.075, 20).rotateX(-Math.PI / 2), M.linen, 0, 0.02, 0, 0, g);
+      for (const [x, z] of [[-0.03, -0.02], [0.025, -0.025], [0.0, 0.03], [-0.035, 0.03], [0.04, 0.025]]) blob(g, M.bread, x, 0.04, z, 0.024, 0.019, 0.024);
+      const cr = add(new THREE.TorusGeometry(0.03, 0.013, 10, 16, Math.PI * 0.9), M.crust, 0, 0.058, 0, 0.5, g); cr.rotation.x = -Math.PI / 2; },
+    postre: (g) => { add(G.plate, M.porc, 0, 0, 0, 0, g);
+      const s = new THREE.Group(); s.position.set(-0.03, 0.017, 0.03); g.add(s);
+      const l1 = add(G.wedge, M.cake, 0, 0, 0, 0, s); l1.scale.set(0.8, 0.022, 0.8);
+      const l2 = add(G.wedge, M.choco, 0, 0.022, 0, 0, s); l2.scale.set(0.8, 0.01, 0.8);
+      const l3 = add(G.wedge, M.cake, 0, 0.032, 0, 0, s); l3.scale.set(0.8, 0.022, 0.8);
+      const l4 = add(G.wedge, M.cream, 0, 0.054, 0, 0, s); l4.scale.set(0.8, 0.008, 0.8);
+      blob(g, M.tomato, -0.005, 0.085, 0.005, 0.011, 0.013, 0.011);
+      for (let i = 0; i < 5; i++) blob(g, M.choco, 0.05 - i * 0.012, 0.02, -0.05 + i * 0.006, 0.004, 0.002, 0.004); },
   };
-  const glassSet = (x, y, z) => { shadow(x, y, z, 0.12, 0.12, 0.6); add(G.water, water, x, y + 0.042, z); add(G.glass, glass, x, y, z); };
-  const setting = (t, along, side, axisX, withCup) => {
-    const off = (axisX ? t.d : t.w) / 2 - 0.17; // del centro hacia el borde donde se sienta la persona
+  const FOODS = ['huevos', 'sandwich', 'parfait', 'frutas', 'panes', 'postre'];
+  const DRINKS = ['cafe', 'jugo_naranja', 'cafe', 'jugo_fresa', 'agua', 'jugo_lulo'];
+  const drink = (kind, x, y, z, ry) => {
+    if (kind === 'cafe') { shadow(x, y, z, 0.22, 0.22); add(G.saucer, M.porc, x, y, z); add(G.cup, M.porc, x, y + 0.004, z); add(G.disc36, Math.random() > 0.5 ? M.coffee : M.milk, x, y + 0.058, z);
+      const h = add(G.handle, M.porc, x + Math.cos(ry) * 0.043, y + 0.042, z - Math.sin(ry) * 0.043, ry); h.rotation.z = -Math.PI / 2; return; }
+    shadow(x, y, z, 0.13, 0.13, 0.6);
+    const liq = { jugo_naranja: M.oj, jugo_fresa: M.fresa, jugo_lulo: M.lulo, agua: M.water }[kind];
+    const l = add(G.cylinder, liq, x, y + 0.055, z); l.scale.set(0.029, 0.1, 0.029);
+    add(G.tall, M.glass, x, y, z);
+  };
+  let nFood = 0;
+  const plateWithFood = (x, y, z, ry) => { const g = new THREE.Group(); g.position.set(x, y, z); g.rotation.y = ry; deco.add(g); shadow(x, y, z, 0.36, 0.36); FOOD[FOODS[nFood++ % FOODS.length]](g); };
+  // un puesto: plato con comida frente a la persona, cubiertos a los lados, servilleta, bebida a la derecha (vista de quien se sienta)
+  const setting = (t, along, side, axisX, edge) => {
+    const off = edge; const sg2 = side; // espejo: la derecha de quien se sienta enfrente es al otro lado
     const P = (a, s) => (axisX ? [t.x + a, t.z + s] : [t.x + s, t.z + a]);
     const face = axisX ? (side > 0 ? 0 : Math.PI) : (side > 0 ? Math.PI / 2 : -Math.PI / 2);
-    const y = t.y + 0.002;
-    let [x, z] = P(along, side * off); shadow(x, y, z, 0.36, 0.36); add(G.plate, porc, x, y, z);
-    [x, z] = P(along - 0.16, side * off); add(G.fork, steel, x, y + 0.003, z, axisX ? 0 : Math.PI / 2);
-    [x, z] = P(along + 0.16, side * off); add(G.knife, steel, x, y + 0.002, z, axisX ? 0 : Math.PI / 2);
-    [x, z] = P(along - 0.23, side * off); shadow(x, y, z, 0.16, 0.24, 0.5); add(G.napkin, linen, x, y + 0.003, z, axisX ? 0 : Math.PI / 2);
-    [x, z] = P(along + 0.14, side * (off - 0.15)); glassSet(x, y, z);
-    if (withCup) { [x, z] = P(along + 0.01, side * (off - 0.2)); cupSet(x, y, z, face); }
+    const y = t.y + 0.002; const rotCut = axisX ? 0 : Math.PI / 2;
+    let [x, z] = P(along, side * off); plateWithFood(x, y, z, face);
+    [x, z] = P(along - sg2 * 0.16, side * off); add(G.fork, M.steel, x, y + 0.003, z, rotCut);
+    [x, z] = P(along + sg2 * 0.15, side * off); add(G.knife, M.steel, x, y + 0.002, z, rotCut);
+    [x, z] = P(along - sg2 * 0.23, side * off); shadow(x, y, z, 0.16, 0.24, 0.5); add(G.napkin, M.linen, x, y + 0.003, z, rotCut);
+    [x, z] = P(along + sg2 * 0.245, side * (off - 0.08)); drink(DRINKS[nFood % DRINKS.length], x, y, z, face);
   };
-  const tent = (x, y, z, ry) => {
-    shadow(x, y, z, 0.16, 0.12, 0.7);
-    const g = new THREE.Group(); g.position.set(x, y, z); g.rotation.y = ry; deco.add(g);
-    for (const s of [1, -1]) { const p = add(G.tent, menuMat, 0, 0.082, s * 0.022, s < 0 ? Math.PI : 0, g); p.rotation.x = -s * 0.27; }
-  };
-  const flatMenu = (x, y, z, ry) => { shadow(x, y, z, 0.18, 0.26, 0.5); add(G.flat, menuMat, x, y + 0.004, z, ry); };
+  const qrStand = (x, y, z, ry) => { shadow(x, y, z, 0.12, 0.08, 0.6); const g = new THREE.Group(); g.position.set(x, y, z); g.rotation.y = ry; deco.add(g);
+    add(new THREE.BoxGeometry(0.075, 0.012, 0.035), M.iron, 0, 0.006, 0, 0, g);
+    const p = add(new THREE.PlaneGeometry(0.068, 0.085), M.qr, 0, 0.055, 0, 0, g); p.rotation.x = -0.12;
+    const back = add(new THREE.PlaneGeometry(0.068, 0.085), M.qr, 0, 0.055, -0.002, Math.PI, g); back.rotation.x = 0.12; };
+  const glassSet = (x, y, z) => drink('agua', x, y, z, 0);
   // ---- sala de juntas: portátiles, iPads, libretas, bolígrafos y vasos de agua ----
   const scr = (hue) => { const c = document.createElement('canvas'); c.width = 256; c.height = 170; const g = c.getContext('2d');
     const bg = g.createLinearGradient(0, 0, 256, 170); bg.addColorStop(0, hue[0]); bg.addColorStop(1, hue[1]); g.fillStyle = bg; g.fillRect(0, 0, 256, 170);
@@ -468,27 +524,40 @@ if (GEMELO) try {
       }
     }
   };
+
   for (const t of mesas) {
     if (t.juntas) { juntas(t); continue; }
+    if (t.barra) continue;
     const y = t.y + 0.002;
     if (/calacatta|marm|mármol/i.test(t.mat) && !t.round) {
-      const axisX = t.w >= t.d; const L = Math.max(t.w, t.d);
-      const n = Math.max(1, Math.round(L / 0.62));
-      for (let i = 0; i < n; i++) { const a = (i + 0.5) * (L / n) - L / 2; setting(t, a, 1, axisX, i % 2 === 0); setting(t, a, -1, axisX, i % 2 === 1); }
-      if (L >= 1.1) tent(axisX ? t.x + L / 2 - 0.09 : t.x, y, axisX ? t.z : t.z + L / 2 - 0.09, axisX ? Math.PI / 2 : 0);
+      const axisX = t.w >= t.d; const L = Math.max(t.w, t.d), S = Math.min(t.w, t.d);
+      const n = Math.max(1, Math.round(L / 0.62)); const edge = S / 2 - 0.15;
+      for (let i = 0; i < n; i++) { const a = (i + 0.5) * (L / n) - L / 2; setting(t, a, 1, axisX, edge); setting(t, a, -1, axisX, edge); }
+      if (L >= 1.1) qrStand(axisX ? t.x + L / 2 - 0.06 : t.x, y, axisX ? t.z : t.z + L / 2 - 0.06, axisX ? -Math.PI / 2 : Math.PI);
+      else qrStand(axisX ? t.x + L / 2 - 0.05 : t.x + S / 2 - 0.05, y, axisX ? t.z + S / 2 - 0.05 : t.z + L / 2 - 0.05, 0.6);
     } else if (t.round && t.w > 0.8) {
-      setting(t, 0, 1, true, true); setting(t, 0, -1, true, false);
-    } else {
-      cupSet(t.x + 0.1, y, t.z + 0.06, 0.4); flatMenu(t.x - 0.1, y, t.z - 0.04, 0.35);
+      setting(t, 0, 1, true, t.d / 2 - 0.15); setting(t, 0, -1, true, t.d / 2 - 0.15);
+    } else { // mesitas de lounge / sala: café y un postre
+      drink('cafe', t.x + 0.1, y, t.z + 0.08, 0.4);
+      const g = new THREE.Group(); g.position.set(t.x - 0.07, y, t.z - 0.05); deco.add(g); shadow(t.x - 0.07, y, t.z - 0.05, 0.3, 0.3); g.scale.setScalar(0.8); FOOD.postre(g);
     }
   }
-  console.log('Montaje de mesas:', mesas.length, 'mesas,', deco.children.length, 'piezas');
-} catch (e) { console.warn('Montaje de mesas no cargado', e); }
+  // barra: tres puestos del lado de las sillas altas + exhibición en el mesón de atrás
+  for (const b of mesas.filter((m) => m.barra)) {
+    const y = b.y + 0.002;
+    if (b.isla) { for (let i = 0; i < 3; i++) { const z = b.z - b.d / 2 + (i + 0.5) * (b.d / 3); plateWithFood(b.x - b.w / 2 + 0.17, y, z, -Math.PI / 2); drink(DRINKS[i * 2 + 1], b.x - b.w / 2 + 0.3, y, z + 0.2, -Math.PI / 2); }
+      const g = new THREE.Group(); g.position.set(b.x + 0.15, y, b.z); deco.add(g); shadow(b.x + 0.15, y, b.z, 0.3, 0.3); FOOD.frutas(g); qrStand(b.x + 0.2, y, b.z + 0.5, Math.PI / 2); }
+    else { for (let i = 0; i < Math.floor(b.d / 0.35); i++) { const z = b.z - b.d / 2 + 0.2 + i * 0.35; const g = new THREE.Group(); g.position.set(b.x, y, z); deco.add(g); shadow(b.x, y, z, 0.3, 0.3); (i % 2 ? FOOD.panes : FOOD.postre)(g);
+      drink(['jugo_naranja', 'jugo_fresa', 'jugo_lulo'][i % 3], b.x + 0.15, y, z + 0.12, 0); } }
+  }
+  console.log('Ambientación:', mesas.length, 'superficies,', deco.children.length, 'piezas');
+} catch (e) { console.warn('Ambientación no cargada', e); }
 
 const box = new THREE.Box3().setFromObject(model);
 sun.position.set(box.min.x - 15, 28, box.max.z + 18);
 sun.target.position.copy(box.getCenter(new THREE.Vector3()));
 
+if (GEMELO && $('modeDeco')) { $('modeDeco').hidden = false; $('modeDeco').onclick = () => { deco.visible = !deco.visible; if (window.gente) window.gente.visible = deco.visible; $('modeDeco').classList.toggle('on', deco.visible); }; }
 $('loadtxt').textContent = 'Listo';
 $('loader').classList.add('done');
 
