@@ -581,29 +581,44 @@ if (GEMELO) try {
   console.log('Ambientación:', mesas.length, 'superficies,', deco.children.length, 'piezas');
 } catch (e) { console.warn('Ambientación no cargada', e); }
 
-// ---------- LUZ WEB (sin hornear): resplandor en cada luminaria del diseño + halo en el cielo alrededor de cada bala ----------
-const luzWeb = { glow: null, halo: null };
+// ---------- LUZ WEB (sin hornear): la luz sale del hueco de cada bala → haz hacia abajo → charco donde cae; tiras LED con resplandor ----------
+const luzWeb = { glow: null, core: null, beam: null, pool: null };
 if (GEMELO) try {
-  const L = await fetch('data/luminarias_todas.json').then((r) => r.json());
-  const tex = (stops) => { const c = document.createElement('canvas'); c.width = c.height = 128; const g = c.getContext('2d');
+  const [L, B] = await Promise.all([fetch('data/luminarias_todas.json').then((r) => r.json()), fetch('data/balas.json').then((r) => r.json())]);
+  const radial = (stops) => { const c = document.createElement('canvas'); c.width = c.height = 128; const g = c.getContext('2d');
     const gr = g.createRadialGradient(64, 64, 0, 64, 64, 64); stops.forEach(([o, a]) => gr.addColorStop(o, `rgba(255,214,160,${a})`)); g.fillStyle = gr; g.fillRect(0, 0, 128, 128);
     const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t; };
-  luzWeb.glow = new THREE.SpriteMaterial({ map: tex([[0, 1], [0.12, 0.85], [0.35, 0.25], [1, 0]]), blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, opacity: 0.5, toneMapped: false });
-  luzWeb.halo = new THREE.MeshBasicMaterial({ map: tex([[0, 0.9], [0.25, 0.45], [0.6, 0.12], [1, 0]]), blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, opacity: 0.45, toneMapped: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -8 });
-  const haloGeo = new THREE.PlaneGeometry(1, 1).rotateX(Math.PI / 2); // mira hacia abajo
+  const vert = (() => { const c = document.createElement('canvas'); c.width = 4; c.height = 128; const g = c.getContext('2d');
+    const gr = g.createLinearGradient(0, 0, 0, 128); gr.addColorStop(0, 'rgba(255,220,170,1)'); gr.addColorStop(0.25, 'rgba(255,214,160,0.45)'); gr.addColorStop(1, 'rgba(255,214,160,0)'); g.fillStyle = gr; g.fillRect(0, 0, 4, 128);
+    const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.flipY = true; return t; })();
+  const addMat = (o) => Object.assign(new THREE.MeshBasicMaterial({ blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, toneMapped: false, side: THREE.DoubleSide }), o);
+  luzWeb.glow = new THREE.SpriteMaterial({ map: radial([[0, 1], [0.12, 0.85], [0.35, 0.25], [1, 0]]), blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, opacity: 0.45, toneMapped: false });
+  luzWeb.core = new THREE.MeshBasicMaterial({ color: new THREE.Color(1.0, 0.86, 0.66).multiplyScalar(6), toneMapped: false, side: THREE.DoubleSide });
+  luzWeb.beam = addMat({ map: vert, opacity: 0.03 });
+  luzWeb.pool = addMat({ map: radial([[0, 0.8], [0.3, 0.5], [0.7, 0.12], [1, 0]]), opacity: 0.4, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -8 });
   const grp = new THREE.Group(); grp.name = 'luz_web'; scene.add(grp);
-  let nb = 0;
+  const esBala = (x, y, z) => B.some((b) => Math.abs(b[0] - x) < 0.02 && Math.abs(b[2] - z) < 0.02 && Math.abs(b[1] - y) < 0.02);
+  // tiras y luminarias de muebles: resplandor (las balas de cielo se tratan aparte)
   for (const [x, y, z, sx, sy, sz] of L) {
-    const size = Math.max(sx, sz);
+    if (esBala(x, y, z)) continue;
     const s = new THREE.Sprite(luzWeb.glow); s.position.set(x, y - 0.01, z);
-    const k = Math.min(0.9, Math.max(0.16, size * 1.5 + 0.12)); s.scale.set(k, k, 1); grp.add(s);
-    if (y > 2.15 && size < 0.3) { // bala de cielo: halo sobre el cielo
-      const h = new THREE.Mesh(haloGeo, luzWeb.halo); h.position.set(x, y + 0.004, z); h.scale.set(0.85, 1, 0.85); h.renderOrder = 3; grp.add(h); nb++;
-    }
+    const k = Math.min(0.8, Math.max(0.14, Math.max(sx, sz) * 1.4 + 0.1)); s.scale.set(k, k, 1); grp.add(s);
   }
-  console.log('Luz web:', L.length, 'luminarias,', nb, 'balas con halo');
+  const coreGeo = new THREE.CircleGeometry(0.035, 24).rotateX(Math.PI / 2); // mira hacia abajo
+  const poolGeo = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
+  const ang = Math.tan(THREE.MathUtils.degToRad(20)); // apertura del haz
+  for (const [x, y, z, ys] of B) {
+    add3(new THREE.Mesh(coreGeo, luzWeb.core), x, y - 0.004, z);
+    const s = new THREE.Sprite(luzWeb.glow); s.position.set(x, y - 0.03, z); s.scale.set(0.22, 0.22, 1); grp.add(s);
+    if (ys == null) continue;
+    const h = y - ys, r = 0.04 + h * ang;
+    const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.04, r, h, 28, 1, true), luzWeb.beam); add3(beam, x, ys + h / 2, z); beam.renderOrder = 4;
+    const pool = new THREE.Mesh(poolGeo, luzWeb.pool); add3(pool, x, ys + 0.003, z); pool.scale.set(r * 2.4, 1, r * 2.4); pool.renderOrder = 3;
+  }
+  function add3(m, x, y, z) { m.position.set(x, y, z); grp.add(m); return m; }
+  console.log('Luz web:', B.length, 'balas con haz y charco,', L.length - B.length, 'luminarias de mueble');
 } catch (e) { console.warn('Luz web no cargada', e); }
-window.setLuzWeb = (night) => { if (luzWeb.glow) { luzWeb.glow.opacity = night ? 0.85 : 0.5; luzWeb.halo.opacity = night ? 0.7 : 0.45; } };
+window.setLuzWeb = (night) => { if (luzWeb.glow) { luzWeb.glow.opacity = night ? 0.8 : 0.45; luzWeb.beam.opacity = night ? 0.06 : 0.03; luzWeb.pool.opacity = night ? 0.55 : 0.32; } };
 
 const box = new THREE.Box3().setFromObject(model);
 sun.position.set(box.min.x - 15, 28, box.max.z + 18);
