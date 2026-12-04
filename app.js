@@ -216,9 +216,10 @@ function bakeify(m) {
   };
   const nubes = /sobre[_ ]?las[_ ]?nubes/i.test(m.name); // pintura del cielo raso: luz pareja (sin triángulos oscuros alrededor de los huecos)
   const ladrillo = /brick|ladrillo/i.test(m.name) && !/sin[_ ]?traba/i.test(m.name); // su horneado salió negro (caras duplicadas se taparon): luz pareja
-  const soft = /sin[_ ]?traba|stripe/i.test(m.name) ? 0.55 : ladrillo ? 0.55 : nubes ? 0.35 : 0.0;
+  const tela = /plain_green_texture_2271437/i.test(m.name); // poltronas: horneado en triángulos (caras dobles) → luz pareja
+  const soft = /sin[_ ]?traba|stripe/i.test(m.name) ? 0.55 : ladrillo ? 0.55 : tela ? 0.85 : nubes ? 0.35 : 0.0;
   const prev = m.onBeforeCompile;
-  m.onBeforeCompile = (sh, r) => { prev(sh, r); if (nubes) sh.fragmentShader = sh.fragmentShader.replace('smoothstep(0.4, 0.9, -inverseTransformDirection(normal, viewMatrix).y)', 'smoothstep(0.15, 0.45, abs(inverseTransformDirection(normal, viewMatrix).y))'); sh.fragmentShader = sh.fragmentShader.replace('pow(vColor.rgb, vec3(2.2))', 'mix(pow(vColor.rgb, vec3(2.2)), vec3(dot(pow(vColor.rgb, vec3(2.2)), vec3(0.333))) * 0.0 + vec3(0.32), ' + soft.toFixed(2) + ')'); };
+  m.onBeforeCompile = (sh, r) => { prev(sh, r); if (nubes) sh.fragmentShader = sh.fragmentShader.replace('smoothstep(0.4, 0.9, -inverseTransformDirection(normal, viewMatrix).y)', 'smoothstep(0.15, 0.45, abs(inverseTransformDirection(normal, viewMatrix).y))'); sh.fragmentShader = sh.fragmentShader.replace('pow(vColor.rgb, vec3(2.2))', 'mix(pow(vColor.rgb, vec3(2.2)), vec3(dot(pow(vColor.rgb, vec3(2.2)), vec3(0.333))) * 0.0 + vec3(' + (tela ? '0.15' : '0.32') + '), ' + soft.toFixed(2) + ')'); };
   m.customProgramCacheKey = () => 'baked' + soft + nubes;
   m.needsUpdate = true;
   BAKED.mats.add(m);
@@ -271,6 +272,24 @@ model.traverse((o) => {
       o.castShadow = false; m.metalness = 0; m.roughness = 0.03; m.envMapIntensity = 1.6;
       if (false && m.isMeshPhysicalMaterial) { m.transmission = 1; m.ior = 1.52; m.thickness = 0.008; m.transparent = false; m.opacity = 1; m.specularIntensity = 1; m.color.set(0xf2f6f5); }
       else { m.transparent = true; m.opacity = 0.14; m.depthWrite = false; if (m.isMeshPhysicalMaterial) { m.transmission = 0; m.clearcoat = 1; m.clearcoatRoughness = 0.02; } }
+    }
+    // telas con UV rotas desde SketchUp (poltronas del lounge): proyección triplanar en coordenadas de mundo al tamaño real de la textura
+    const TRIPLANAR = { 'plain_green_texture_2271437_14cm': 0.14 };
+    const triKey = Object.keys(TRIPLANAR).find((k) => (m.name || '').toLowerCase().startsWith(k));
+    if (triKey && m.map && !m.userData.triplanar) {
+      m.userData.triplanar = true; const esc = TRIPLANAR[triKey];
+      if (m.isMeshPhysicalMaterial) { m.sheen = 0; m.clearcoat = 0; m.specularIntensity = 0.15; } m.roughness = 1; m.envMapIntensity = 0.25;
+      m.map.wrapS = m.map.wrapT = THREE.RepeatWrapping; m.map.needsUpdate = true;
+      const p0 = m.onBeforeCompile; const k0 = m.customProgramCacheKey;
+      m.onBeforeCompile = (sh, r) => {
+        if (p0) p0(sh, r);
+        sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vTriP; varying vec3 vTriN;')
+          .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvTriP = (modelMatrix * vec4(transformed, 1.0)).xyz; vTriN = normalize(mat3(modelMatrix) * objectNormal);');
+        sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vTriP; varying vec3 vTriN;')
+          .replace('#include <map_fragment>', '#ifdef USE_MAP\n{ vec3 bw = pow(abs(normalize(vTriN)), vec3(4.0)); bw /= (bw.x + bw.y + bw.z); vec3 tp = vTriP / ' + esc.toFixed(3) + ';\n  vec4 tx = texture2D(map, tp.zy) * bw.x + texture2D(map, tp.xz) * bw.y + texture2D(map, tp.xy) * bw.z; diffuseColor *= tx; }\n#endif');
+      };
+      m.customProgramCacheKey = () => (k0 ? k0.call(m) : '') + '|tri' + esc;
+      m.needsUpdate = true;
     }
     // ladrillo interior: en el diseño es BLANCO (pintado). Se blanquea la textura conservando el dibujo y el relieve
     if (/brick|ladrillo/i.test(m.name) && !/sin[_ ]?traba/i.test(m.name) && m.map && !m.userData.ladrilloBlanco) {
@@ -640,6 +659,7 @@ if (GEMELO) try {
       const d = ida ? c.b.clone().sub(c.a) : c.a.clone().sub(c.b);
       const target = Math.atan2(d.x, d.z); let diff = target - c.obj.rotation.y; diff = Math.atan2(Math.sin(diff), Math.cos(diff));
       c.obj.rotation.y += diff * Math.min(1, dt * 4);
+      c.obj.visible = c.obj.position.distanceTo(camera.position) > 1.6; // no atravesar la cámara
     }
   };
   console.log('Personas: 2 cargadas');
@@ -917,6 +937,69 @@ function go(i, instant = false) {
 }
 /* ---------- día / noche ---------- */
 let isNight = false, isInterior = false;
+// ---------- PANEL DE AJUSTES (luz, color, reflejos y filtros en vivo) ----------
+const AJ_DEF = { exp: 1, bake: 1, sat: 0.95, contrast: 0.16, lift: 0, warm: 0.03, refl: 1, lamps: 0.6, bloom: 0.6, vig: 0.14 };
+const AJ_PRESETS = {
+  'Sin neblina': { ...AJ_DEF },
+  'Premium cálido': { exp: 1.05, bake: 1, sat: 0.9, contrast: 0.2, lift: 0, warm: 0.07, refl: 0.9, lamps: 0.9, bloom: 0.8, vig: 0.22 },
+  'Brillante (Bear)': { exp: 1.2, bake: 1.1, sat: 0.95, contrast: 0.1, lift: 0, warm: 0.03, refl: 1, lamps: 0.5, bloom: 0.5, vig: 0.06 },
+  'Editorial': { exp: 1, bake: 1, sat: 0.72, contrast: 0.22, lift: 0.01, warm: 0.03, refl: 0.8, lamps: 0.5, bloom: 0.4, vig: 0.26 },
+  'Nítido frío': { exp: 1.05, bake: 1, sat: 0.9, contrast: 0.24, lift: -0.02, warm: -0.03, refl: 1.1, lamps: 0.3, bloom: 0.3, vig: 0.1 },
+  'Noche íntima': { exp: 0.85, bake: 0.9, sat: 1, contrast: 0.22, lift: 0, warm: 0.08, refl: 0.7, lamps: 1.4, bloom: 1.2, vig: 0.3 },
+};
+const AJ_CTRL = [
+  ['exp', 'Exposición (iluminación general)', 0.4, 2, 0.01],
+  ['bake', 'Luz horneada (paredes, pisos, muebles)', 0.4, 2, 0.01],
+  ['sat', 'Saturación', 0, 1.6, 0.01],
+  ['contrast', 'Contraste', -0.2, 0.6, 0.01],
+  ['lift', 'Neblina / negros (izq. = negros más limpios)', -0.06, 0.12, 0.002],
+  ['warm', 'Temperatura (frío ↔ cálido)', -0.12, 0.15, 0.005],
+  ['refl', 'Reflejos (vidrio, mármol, metal)', 0, 2.5, 0.01],
+  ['lamps', 'Luminarias y haces de luz', 0, 2.5, 0.01],
+  ['bloom', 'Resplandor de luces', 0, 2.5, 0.01],
+  ['vig', 'Viñeta', 0, 0.6, 0.01],
+];
+let AJ = { ...AJ_DEF };
+try { const g = JSON.parse(localStorage.getItem('hlf_ajustes') || 'null'); if (g) AJ = { ...AJ_DEF, ...g }; } catch (e) {}
+const ajBase = {};
+window.aplicarAjustes = () => {
+  if (!GEMELO) return;
+  if (ajBase.exp == null) return;
+  renderer.toneMappingExposure = ajBase.exp * AJ.exp;
+  bakeK.value = ajBase.bake * AJ.bake;
+  scene.environmentIntensity = ajBase.env * AJ.refl;
+  bloom.strength = ajBase.bloom * AJ.bloom;
+  lampMats.forEach((m) => (m.emissiveIntensity = ajBase.lamp * AJ.lamps));
+  if (luzWeb.beam) luzWeb.beam.uniforms.uOp.value = ajBase.beam * AJ.lamps;
+  if (luzWeb.core) luzWeb.core.color.setRGB(1.0, 0.86, 0.66).multiplyScalar(6 * Math.max(0.2, AJ.lamps));
+  const u = grade.uniforms; u.uSat.value = AJ.sat; u.uContrast.value = AJ.contrast; u.uLift.value = AJ.lift; u.uWarm.value = AJ.warm; u.uVig.value = AJ.vig;
+};
+window.capturarBaseAjustes = () => { ajBase.exp = renderer.toneMappingExposure; ajBase.bake = bakeK.value; ajBase.env = scene.environmentIntensity; ajBase.bloom = bloom.strength;
+  ajBase.lamp = isNight ? 14 : 7; ajBase.beam = luzWeb.beam ? luzWeb.beam.uniforms.uOp.value : 0; window.aplicarAjustes(); };
+if (GEMELO) {
+  const st = document.createElement('style');
+  st.textContent = `#ajPanel{position:fixed;z-index:25;top:86px;left:16px;width:min(330px,calc(100vw - 32px));max-height:calc(100vh - 190px);overflow:auto;padding:14px 16px;border-radius:8px;background:rgba(0,20,40,.92);border:1px solid rgba(200,170,120,.35);color:#f3eee6;font:13px Manrope,sans-serif;backdrop-filter:blur(8px)}
+  #ajPanel h3{margin:0 0 8px;font-size:15px;font-weight:600;color:#d9b97c}#ajPanel label{display:block;margin:9px 0 2px;font-size:12px;opacity:.9}#ajPanel input[type=range]{width:100%;accent-color:#d9b97c}
+  #ajPanel .pre{display:flex;flex-wrap:wrap;gap:6px;margin:4px 0 6px}#ajPanel .pre button,#ajPanel .row button{background:rgba(217,185,124,.15);border:1px solid rgba(217,185,124,.45);color:#f3eee6;border-radius:5px;padding:5px 8px;font:12px Manrope,sans-serif;cursor:pointer}
+  #ajPanel .pre button:hover{background:rgba(217,185,124,.35)}#ajPanel .v{float:right;opacity:.7}#ajPanel .row{display:flex;gap:8px;margin-top:12px}`;
+  document.head.appendChild(st);
+  const btn = document.createElement('button'); btn.id = 'modeAjustes'; btn.textContent = 'Ajustes'; btn.title = 'Luz, color, reflejos y filtros';
+  $('modeEdit').parentNode.insertBefore(btn, $('modeEdit'));
+  const pn = document.createElement('div'); pn.id = 'ajPanel'; pn.hidden = true;
+  pn.innerHTML = '<h3>Ajustes de imagen</h3><div style="font-size:12px;opacity:.75">Filtros</div><div class="pre">' + Object.keys(AJ_PRESETS).map((k) => `<button data-p="${k}">${k}</button>`).join('') + '</div>' +
+    AJ_CTRL.map(([k, t, mn, mx, sp]) => `<label>${t}<span class="v" id="ajv_${k}"></span></label><input type="range" id="aj_${k}" min="${mn}" max="${mx}" step="${sp}">`).join('') +
+    '<div class="row"><button id="ajReset">Restablecer</button><button id="ajClose">Cerrar</button></div>';
+  document.body.appendChild(pn);
+  const sync = () => { for (const [k] of AJ_CTRL) { $('aj_' + k).value = AJ[k]; $('ajv_' + k).textContent = (+AJ[k]).toFixed(2); } };
+  const save = () => { try { localStorage.setItem('hlf_ajustes', JSON.stringify(AJ)); } catch (e) {} };
+  for (const [k] of AJ_CTRL) $('aj_' + k).addEventListener('input', (e) => { AJ[k] = +e.target.value; $('ajv_' + k).textContent = AJ[k].toFixed(2); window.aplicarAjustes(); save(); });
+  pn.querySelectorAll('.pre button').forEach((b) => (b.onclick = () => { AJ = { ...AJ_PRESETS[b.dataset.p] }; sync(); window.aplicarAjustes(); save(); }));
+  $('ajReset').onclick = () => { AJ = { ...AJ_DEF }; sync(); window.aplicarAjustes(); save(); };
+  $('ajClose').onclick = () => { pn.hidden = true; btn.classList.remove('on'); };
+  btn.onclick = () => { pn.hidden = !pn.hidden; btn.classList.toggle('on', !pn.hidden); };
+  sync();
+}
+
 const nightPool = [];
 for (let i = 0; i < 14; i++) {
   const l = new THREE.PointLight(0xffc98a, 0, 7, 2);
@@ -952,6 +1035,7 @@ function setEnv(interior) {
     lampMats.forEach((m) => (m.emissiveIntensity = isNight ? 14 : 7)); window.setLuzWeb && window.setLuzWeb(isNight);
     bloom.strength = isNight ? 0.45 : 0.15;
     nightPool.forEach((l) => (l.intensity = 0));
+    window.capturarBaseAjustes && window.capturarBaseAjustes();
     return;
   }
   if (isNight) {
