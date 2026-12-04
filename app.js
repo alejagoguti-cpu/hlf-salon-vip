@@ -120,7 +120,7 @@ const [allViews, renders, library, fixtures] = await Promise.all([
   fetch('data/library.json').then(r => r.json()),
   fetch('data/lights.json').then(r => r.json()).catch(() => ({ ceiling: [], lamps: [], exterior: [] })),
 ]);
-const views = SOLO_INTERIOR ? allViews.filter((v) => v.interior) : allViews;
+const views = SOLO_INTERIOR ? allViews.filter((v) => v.interior || (GEMELO && v.name === 'Terraza')) : allViews;
 
 /* ---------- environment ---------- */
 const rgbe = new RGBELoader();
@@ -175,6 +175,19 @@ const model = new THREE.Group();
         }
       });
     }
+    if (/terraza/i.test(modelFiles[i])) p.traverse((o) => {
+      if (!o.isMesh) return;
+      (Array.isArray(o.material) ? o.material : [o.material]).forEach((m) => {
+        if (m.userData.solWeb) return; m.userData.solWeb = true; m.side = THREE.DoubleSide;
+        m.onBeforeCompile = (sh) => {
+          sh.uniforms.uSolT = solTerraza.sol; sh.uniforms.uAmbT = solTerraza.amb; sh.uniforms.uSolDir = solTerraza.dir;
+          sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform float uSolT; uniform float uAmbT; uniform vec3 uSolDir;')
+            .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n{ vec3 wn = inverseTransformDirection(normal, viewMatrix); float d = max(dot(wn, normalize(uSolDir)), 0.0); float sky = 0.6 + 0.4 * wn.y; totalEmissiveRadiance += diffuseColor.rgb * (uAmbT * sky + uSolT * d); }')
+            .replace('vec3 totalDiffuse = reflectedLight.directDiffuse + reflectedLight.indirectDiffuse;', 'vec3 totalDiffuse = vec3(0.0);');
+        };
+        m.customProgramCacheKey = () => 'solTerraza'; m.needsUpdate = true;
+      });
+    });
     model.add(p);
   });
 }
@@ -184,7 +197,9 @@ scene.add(model);
    La parte difusa (sol, cielo, luminarias, rebotes y sombras suaves) viene del horneado y se multiplica por el
    color/textura del material; los reflejos (especular) siguen en tiempo real. Al cambiar un material la luz se conserva. */
 let BAKED = null;
-const ceilU = { value: 1.0 }; // luz web sobre el cielo raso (sin hornear)
+const ceilU = { value: 1.0 };
+const telaK = { value: 0.3 }; // luz propia de las poltronas
+const solTerraza = { sol: { value: 1.1 }, amb: { value: 0.45 }, dir: { value: new THREE.Vector3(-0.45, 0.8, 0.4) } }; // terraza: sol y cielo calculados // luz web sobre el cielo raso (sin hornear)
 const bakeK = { value: 1 };
 try {
   const meta = await fetch(GEMELO ? 'data/luz_zonas.json' : 'data/luz.json').then((r) => (r.ok ? r.json() : null));
@@ -217,7 +232,7 @@ function bakeify(m) {
   const nubes = /sobre[_ ]?las[_ ]?nubes/i.test(m.name); // pintura del cielo raso: luz pareja (sin triángulos oscuros alrededor de los huecos)
   const ladrillo = /brick|ladrillo/i.test(m.name) && !/sin[_ ]?traba/i.test(m.name); // su horneado salió negro (caras duplicadas se taparon): luz pareja
   const tela = /plain_green_texture_2271437/i.test(m.name); // poltronas: horneado en triángulos (caras dobles) → luz pareja
-  const soft = /sin[_ ]?traba|stripe/i.test(m.name) ? 0.55 : ladrillo ? 0.55 : tela ? 0.85 : nubes ? 0.35 : 0.0;
+  const soft = /sin[_ ]?traba|stripe/i.test(m.name) ? 0.55 : ladrillo ? 0.3 : tela ? 0.85 : nubes ? 0.35 : 0.0;
   const prev = m.onBeforeCompile;
   m.onBeforeCompile = (sh, r) => { prev(sh, r); if (nubes) sh.fragmentShader = sh.fragmentShader.replace('smoothstep(0.4, 0.9, -inverseTransformDirection(normal, viewMatrix).y)', 'smoothstep(0.15, 0.45, abs(inverseTransformDirection(normal, viewMatrix).y))'); sh.fragmentShader = sh.fragmentShader.replace('pow(vColor.rgb, vec3(2.2))', 'mix(pow(vColor.rgb, vec3(2.2)), vec3(dot(pow(vColor.rgb, vec3(2.2)), vec3(0.333))) * 0.0 + vec3(' + (tela ? '0.15' : '0.32') + '), ' + soft.toFixed(2) + ')'); };
   m.customProgramCacheKey = () => 'baked' + soft + nubes;
@@ -230,6 +245,7 @@ if (BAKED) for (const o of BAKED.meshes) {
 }
 function applyBake(night) {
   ceilU.value = night ? 0.7 : 1.0;
+  solTerraza.sol.value = night ? 0 : 1.1; solTerraza.amb.value = night ? 0.06 : 0.45;
   if (!BAKED) return;
   // de día el sol por los ventanales lavaba el piso: tono más contenido, como el diseño oscuro del SketchUp
   bakeK.value = (night ? 1.6 : 2.6) / (night ? (BAKED.meta.night || BAKED.meta.day) : BAKED.meta.day);
@@ -283,6 +299,11 @@ model.traverse((o) => {
       const p0 = m.onBeforeCompile; const k0 = m.customProgramCacheKey;
       m.onBeforeCompile = (sh, r) => {
         if (p0) p0(sh, r);
+        // sin la luz horneada (salió en triángulos): luz propia según la forma (luz cenital + relleno del salón)
+        sh.fragmentShader = sh.fragmentShader.replace('#ifdef USE_COLOR\n  totalEmissiveRadiance +=', '#ifdef USE_COLOR_NO\n  totalEmissiveRadiance +=')
+          .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n{ vec3 wn = normalize(vTriN); float key = max(dot(wn, normalize(vec3(0.35, 0.85, 0.4))), 0.0); float hemi = 0.55 + 0.45 * wn.y; float rim = pow(1.0 - abs(dot(normal, normalize(vViewPosition))), 2.0); totalEmissiveRadiance += diffuseColor.rgb * uTelaK * (0.9 * hemi + 1.6 * key + 0.25 * rim); }')
+          .replace('#include <common>', '#include <common>\nuniform float uTelaK;');
+        sh.uniforms.uTelaK = telaK;
         sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vTriP; varying vec3 vTriN;')
           .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvTriP = (modelMatrix * vec4(transformed, 1.0)).xyz; vTriN = normalize(mat3(modelMatrix) * objectNormal);');
         sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vTriP; varying vec3 vTriN;')
@@ -297,10 +318,34 @@ model.traverse((o) => {
       const src = m.map, img = src.image;
       if (img && img.width) {
         const c = document.createElement('canvas'); c.width = img.width; c.height = img.height; const g = c.getContext('2d'); g.drawImage(img, 0, 0);
-        const d = g.getImageData(0, 0, c.width, c.height), px = d.data;
-        let mn = 255, mx = 0; for (let i = 0; i < px.length; i += 16) { const l = (px[i] + px[i + 1] + px[i + 2]) / 3; if (l < mn) mn = l; if (l > mx) mx = l; }
-        for (let i = 0; i < px.length; i += 4) { const l = ((px[i] + px[i + 1] + px[i + 2]) / 3 - mn) / Math.max(1, mx - mn); const k = 0.6 + 0.4 * l;
-          px[i] = 236 * k; px[i + 1] = 232 * k; px[i + 2] = 224 * k; }
+        const d = g.getImageData(0, 0, c.width, c.height), px = d.data; const W = c.width, H = c.height;
+        // luminancia normalizada de TU textura (dibujo de ladrillo y junta)
+        const L = new Float32Array(W * H); let mn = 1e9, mx = -1e9;
+        for (let i = 0; i < W * H; i++) { const v = (px[i * 4] + px[i * 4 + 1] + px[i * 4 + 2]) / 3; L[i] = v; if (v < mn) mn = v; if (v > mx) mx = v; }
+        for (let i = 0; i < W * H; i++) L[i] = (L[i] - mn) / Math.max(1, mx - mn);
+        // ¿la junta es clara u oscura en la textura? (la junta ocupa menos área)
+        let claros = 0; for (let i = 0; i < W * H; i++) if (L[i] > 0.5) claros++;
+        const juntaClara = claros < W * H * 0.5;
+        const H_ = new Float32Array(W * H); for (let i = 0; i < W * H; i++) H_[i] = juntaClara ? 1 - L[i] : L[i]; // altura: ladrillo arriba, junta abajo
+        const hash = (x, y) => { const n = Math.sin(x * 127.1 + y * 311.7) * 43758.5453; return n - Math.floor(n); };
+        const nrm = document.createElement('canvas'); nrm.width = W; nrm.height = H; const gn = nrm.getContext('2d'); const nd = gn.createImageData(W, H);
+        const at = (x, y) => H_[((y + H) % H) * W + ((x + W) % W)];
+        for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+          const i = y * W + x, h = H_[i];
+          const gx = at(x + 1, y) - at(x - 1, y), gy = at(x, y + 1) - at(x, y - 1);
+          // pintura blanca con leve variación por zona (ladrillo a ladrillo) y grano fino
+          const zona = hash(Math.floor(x / (W / 4)), Math.floor(y / (H / 8))) * 0.06 - 0.03, grano = (hash(x, y) - 0.5) * 0.05;
+          const sombra = Math.max(0, gy) * 0.9; // borde inferior del ladrillo proyecta sombra sobre la junta (luz desde arriba)
+          let k = (h > 0.5 ? 0.97 : 0.8) + zona + grano - sombra * 0.35 - (1 - h) * 0.08;
+          k = Math.max(0.45, Math.min(1.02, k));
+          px[i * 4] = 238 * k; px[i * 4 + 1] = 234 * k; px[i * 4 + 2] = 226 * k;
+          const nx = -gx * 2.2, ny = -gy * 2.2, nz = 1; const ln = Math.hypot(nx, ny, nz);
+          nd.data[i * 4] = (nx / ln * 0.5 + 0.5) * 255; nd.data[i * 4 + 1] = (ny / ln * 0.5 + 0.5) * 255; nd.data[i * 4 + 2] = (nz / ln * 0.5 + 0.5) * 255; nd.data[i * 4 + 3] = 255;
+        }
+        gn.putImageData(nd, 0, 0);
+        const nt = new THREE.CanvasTexture(nrm); nt.colorSpace = THREE.NoColorSpace; nt.wrapS = src.wrapS; nt.wrapT = src.wrapT; nt.repeat.copy(src.repeat); nt.offset.copy(src.offset); nt.flipY = src.flipY; nt.channel = src.channel; nt.anisotropy = src.anisotropy;
+        m.normalMap = nt; m.normalScale = new THREE.Vector2(1.6, 1.6); m.roughness = 0.82; m.metalness = 0; if (m.isMeshPhysicalMaterial) { m.sheen = 0; m.clearcoat = 0; }
+        m.envMapIntensity = 1.2;
         g.putImageData(d, 0, 0);
         const t = new THREE.CanvasTexture(c); t.colorSpace = src.colorSpace; t.wrapS = src.wrapS; t.wrapT = src.wrapT; t.repeat.copy(src.repeat); t.offset.copy(src.offset); t.flipY = src.flipY; t.anisotropy = src.anisotropy; t.channel = src.channel;
         m.map = t; m.color = new THREE.Color(1, 1, 1); m.needsUpdate = true;
