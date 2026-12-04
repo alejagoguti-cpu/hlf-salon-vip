@@ -161,7 +161,7 @@ const model = new THREE.Group();
   const upd = () => { const l = prog.reduce((s, p) => s + p.l, 0), t = prog.reduce((s, p) => s + p.t, 0); const p = Math.min(1, l / t); $('loadbar').style.width = (p * 100).toFixed(0) + '%'; $('loadtxt').textContent = `Cargando modelo… ${(p * 100).toFixed(0)}%`; };
   const parts = await Promise.all(modelFiles.map((f, i) => new Promise((res, rej) => loader.load(f, (g) => res(g.scene), (e) => { if (e.total) { prog[i] = { l: e.loaded, t: e.total }; upd(); } }, rej))));
   // zonas sin luz natural (solo downlights): más intensidad en su luz horneada (factor lineal)
-  const REFUERZO = { 'zona_1_juntas': 3.4 };
+  const REFUERZO = {}; // luz real horneada (balas Corte_Luces + muebles): sin refuerzos
   parts.forEach((p, i) => {
     const k = Object.entries(REFUERZO).find(([n]) => modelFiles[i].includes(n));
     if (k) {
@@ -184,7 +184,7 @@ scene.add(model);
    La parte difusa (sol, cielo, luminarias, rebotes y sombras suaves) viene del horneado y se multiplica por el
    color/textura del material; los reflejos (especular) siguen en tiempo real. Al cambiar un material la luz se conserva. */
 let BAKED = null;
-const ceilU = { value: 2.4 }; // luz web sobre el cielo raso (sin hornear)
+const ceilU = { value: 1.0 }; // luz web sobre el cielo raso (sin hornear)
 const bakeK = { value: 1 };
 try {
   const meta = await fetch(GEMELO ? 'data/luz_zonas.json' : 'data/luz.json').then((r) => (r.ok ? r.json() : null));
@@ -228,7 +228,7 @@ if (BAKED) for (const o of BAKED.meshes) {
   if (Array.isArray(o.material)) o.material.forEach(bakeify); else bakeify(o.material);
 }
 function applyBake(night) {
-  ceilU.value = night ? 1.8 : 2.4;
+  ceilU.value = night ? 0.7 : 1.0;
   if (!BAKED) return;
   // de día el sol por los ventanales lavaba el piso: tono más contenido, como el diseño oscuro del SketchUp
   bakeK.value = (night ? 1.6 : 2.6) / (night ? (BAKED.meta.night || BAKED.meta.day) : BAKED.meta.day);
@@ -682,7 +682,7 @@ if (GEMELO) try {
   const esBala = (x, y, z) => B.some((b) => Math.abs(b[0] - x) < 0.02 && Math.abs(b[2] - z) < 0.02 && Math.abs(b[1] - y) < 0.02);
   // tiras y luminarias de muebles: resplandor (las balas de cielo se tratan aparte)
   for (const [x, y, z, sx, sy, sz] of L) {
-    if (esBala(x, y, z)) continue;
+    continue; // muebles: luz ya horneada (sin resplandor web)
     const s = new THREE.Sprite(luzWeb.glow); s.position.set(x, y - 0.01, z);
     const k = Math.min(0.8, Math.max(0.14, Math.max(sx, sz) * 1.4 + 0.1)); s.scale.set(k, k, 1); grp.add(s);
   }
@@ -697,7 +697,7 @@ if (GEMELO) try {
     if (ys == null) continue;
     const h = y - ys, r = 0.04 + h * ang;
     const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.05, r * 1.25, h, 32, 1, true), luzWeb.beam); add3(beam, x, ys + h / 2, z); beam.renderOrder = 4;
-    const pool = new THREE.Mesh(poolGeo, luzWeb.pool); add3(pool, x, ys + 0.003, z); pool.scale.set(r * 3.2, 1, r * 3.2); pool.renderOrder = 3;
+    if (false) { const pool = new THREE.Mesh(poolGeo, luzWeb.pool); add3(pool, x, ys + 0.003, z); pool.scale.set(r * 3.2, 1, r * 3.2); pool.renderOrder = 3; }
   }
   function add3(m, x, y, z) { m.position.set(x, y, z); grp.add(m); return m; }
   console.log('Luz web:', B.length, 'balas con haz y charco,', L.length - B.length, 'luminarias de mueble');
