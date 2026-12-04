@@ -630,7 +630,20 @@ if (GEMELO) try {
 // ---------- LUZ WEB (sin hornear): la luz sale del hueco de cada bala → haz hacia abajo → charco donde cae; tiras LED con resplandor ----------
 const luzWeb = { glow: null, core: null, beam: null, pool: null };
 if (GEMELO) try {
-  const [L, B] = await Promise.all([fetch('data/luminarias_todas.json').then((r) => r.json()), fetch('data/balas.json').then((r) => r.json())]);
+  const [L, B, AROS] = await Promise.all(['data/luminarias_todas.json', 'data/balas.json', 'data/aros.json'].map((u) => fetch(u).then((r) => r.json())));
+  // bala LED empotrada HLF (familia HLF-BALA LED EMPOTRADA): aro blanco Ø100, reflector gris escalonado hundido, lámpara al fondo
+  const balaTex = (() => { const N = 256, c = document.createElement('canvas'); c.width = c.height = N; const g = c.getContext('2d'); const R = N / 2;
+    const ring = (r0, r1, col) => { g.beginPath(); g.arc(R, R, r1 * R, 0, 7); g.arc(R, R, r0 * R, 0, 7, true); g.fillStyle = col; g.fill(); };
+    ring(0.6, 1.0, '#f2f1ee'); // aro blanco
+    const gr = g.createRadialGradient(R, R, 0.6 * R, R, R, R); gr.addColorStop(0, 'rgba(0,0,0,0.18)'); gr.addColorStop(0.15, 'rgba(0,0,0,0)'); gr.addColorStop(0.9, 'rgba(0,0,0,0)'); gr.addColorStop(1, 'rgba(0,0,0,0.25)');
+    g.fillStyle = gr; g.beginPath(); g.arc(R, R, R, 0, 7); g.fill();
+    [[0.5, 0.6, '#8b8a87'], [0.46, 0.5, '#5d5c5a'], [0.38, 0.46, '#a3a19d'], [0.34, 0.38, '#4d4c4a'], [0.27, 0.34, '#8f8d89'], [0.22, 0.27, '#3c3b3a']].forEach(([a, b, col]) => ring(a, b, col));
+    const lamp = g.createRadialGradient(R, R, 0, R, R, 0.22 * R); lamp.addColorStop(0, '#fff8ea'); lamp.addColorStop(0.6, '#ffe2b8'); lamp.addColorStop(1, '#b89a72');
+    g.fillStyle = lamp; g.beginPath(); g.arc(R, R, 0.22 * R, 0, 7); g.fill();
+    const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; return t; })();
+  const balaMat = new THREE.MeshBasicMaterial({ map: balaTex, color: 0xd9d6d0, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -8 });
+  const balaGeo = new THREE.CircleGeometry(0.055, 48).rotateX(Math.PI / 2);
+  const aroY = (x, z, y) => { const a = AROS.find((q) => Math.abs(q[0] - x) < 0.02 && Math.abs(q[2] - z) < 0.02); return a ? Math.min(a[3], y) : y; };
   const radial = (stops) => { const c = document.createElement('canvas'); c.width = c.height = 128; const g = c.getContext('2d');
     const gr = g.createRadialGradient(64, 64, 0, 64, 64, 64); stops.forEach(([o, a]) => gr.addColorStop(o, `rgba(255,214,160,${a})`)); g.fillStyle = gr; g.fillRect(0, 0, 128, 128);
     const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t; };
@@ -650,12 +663,14 @@ if (GEMELO) try {
     const s = new THREE.Sprite(luzWeb.glow); s.position.set(x, y - 0.01, z);
     const k = Math.min(0.8, Math.max(0.14, Math.max(sx, sz) * 1.4 + 0.1)); s.scale.set(k, k, 1); grp.add(s);
   }
-  const coreGeo = new THREE.CircleGeometry(0.035, 24).rotateX(Math.PI / 2); // mira hacia abajo
+  const coreGeo = new THREE.CircleGeometry(0.011, 24).rotateX(Math.PI / 2); // mira hacia abajo
   const poolGeo = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
   const ang = Math.tan(THREE.MathUtils.degToRad(20)); // apertura del haz
   for (const [x, y, z, ys] of B) {
-    add3(new THREE.Mesh(coreGeo, luzWeb.core), x, y - 0.004, z);
-    const s = new THREE.Sprite(luzWeb.glow); s.position.set(x, y - 0.03, z); s.scale.set(0.22, 0.22, 1); grp.add(s);
+    const yA = aroY(x, z, y) - 0.003;
+    add3(new THREE.Mesh(balaGeo, balaMat), x, yA, z);
+    add3(new THREE.Mesh(coreGeo, luzWeb.core), x, yA - 0.0005, z);
+    const s = new THREE.Sprite(luzWeb.glow); s.position.set(x, y - 0.03, z); s.scale.set(0.12, 0.12, 1); grp.add(s);
     if (ys == null) continue;
     const h = y - ys, r = 0.04 + h * ang;
     const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.04, r, h, 28, 1, true), luzWeb.beam); add3(beam, x, ys + h / 2, z); beam.renderOrder = 4;
