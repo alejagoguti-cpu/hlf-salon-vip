@@ -215,7 +215,8 @@ function bakeify(m) {
       .replace('vec3 totalDiffuse = reflectedLight.directDiffuse + reflectedLight.indirectDiffuse;', 'vec3 totalDiffuse = vec3(0.0);');
   };
   const nubes = /sobre[_ ]?las[_ ]?nubes/i.test(m.name); // pintura del cielo raso: luz pareja (sin triángulos oscuros alrededor de los huecos)
-  const soft = /sin[_ ]?traba|stripe/i.test(m.name) ? 0.55 : nubes ? 0.35 : 0.0;
+  const ladrillo = /brick|ladrillo/i.test(m.name) && !/sin[_ ]?traba/i.test(m.name); // su horneado salió negro (caras duplicadas se taparon): luz pareja
+  const soft = /sin[_ ]?traba|stripe/i.test(m.name) ? 0.55 : ladrillo ? 0.55 : nubes ? 0.35 : 0.0;
   const prev = m.onBeforeCompile;
   m.onBeforeCompile = (sh, r) => { prev(sh, r); if (nubes) sh.fragmentShader = sh.fragmentShader.replace('smoothstep(0.4, 0.9, -inverseTransformDirection(normal, viewMatrix).y)', 'smoothstep(0.15, 0.45, abs(inverseTransformDirection(normal, viewMatrix).y))'); sh.fragmentShader = sh.fragmentShader.replace('pow(vColor.rgb, vec3(2.2))', 'mix(pow(vColor.rgb, vec3(2.2)), vec3(dot(pow(vColor.rgb, vec3(2.2)), vec3(0.333))) * 0.0 + vec3(0.32), ' + soft.toFixed(2) + ')'); };
   m.customProgramCacheKey = () => 'baked' + soft + nubes;
@@ -270,6 +271,21 @@ model.traverse((o) => {
       o.castShadow = false; m.metalness = 0; m.roughness = 0.03; m.envMapIntensity = 1.6;
       if (false && m.isMeshPhysicalMaterial) { m.transmission = 1; m.ior = 1.52; m.thickness = 0.008; m.transparent = false; m.opacity = 1; m.specularIntensity = 1; m.color.set(0xf2f6f5); }
       else { m.transparent = true; m.opacity = 0.14; m.depthWrite = false; if (m.isMeshPhysicalMaterial) { m.transmission = 0; m.clearcoat = 1; m.clearcoatRoughness = 0.02; } }
+    }
+    // ladrillo interior: en el diseño es BLANCO (pintado). Se blanquea la textura conservando el dibujo y el relieve
+    if (/brick|ladrillo/i.test(m.name) && !/sin[_ ]?traba/i.test(m.name) && m.map && !m.userData.ladrilloBlanco) {
+      m.userData.ladrilloBlanco = true;
+      const src = m.map, img = src.image;
+      if (img && img.width) {
+        const c = document.createElement('canvas'); c.width = img.width; c.height = img.height; const g = c.getContext('2d'); g.drawImage(img, 0, 0);
+        const d = g.getImageData(0, 0, c.width, c.height), px = d.data;
+        let mn = 255, mx = 0; for (let i = 0; i < px.length; i += 16) { const l = (px[i] + px[i + 1] + px[i + 2]) / 3; if (l < mn) mn = l; if (l > mx) mx = l; }
+        for (let i = 0; i < px.length; i += 4) { const l = ((px[i] + px[i + 1] + px[i + 2]) / 3 - mn) / Math.max(1, mx - mn); const k = 0.6 + 0.4 * l;
+          px[i] = 236 * k; px[i + 1] = 232 * k; px[i + 2] = 224 * k; }
+        g.putImageData(d, 0, 0);
+        const t = new THREE.CanvasTexture(c); t.colorSpace = src.colorSpace; t.wrapS = src.wrapS; t.wrapT = src.wrapT; t.repeat.copy(src.repeat); t.offset.copy(src.offset); t.flipY = src.flipY; t.anisotropy = src.anisotropy; t.channel = src.channel;
+        m.map = t; m.color = new THREE.Color(1, 1, 1); m.needsUpdate = true;
+      }
     }
     if (/corte[_ ]?luces/i.test(m.name)) { m.color = new THREE.Color(0xd8d4cc); m.map = null; m.emissive = new THREE.Color(0x8a857c); m.emissiveIntensity = 1; m.needsUpdate = true; }
     if (/luz/i.test(m.name) && !/corte/i.test(m.name)) { m.emissive = new THREE.Color(0xffd4a0); m.emissiveIntensity = 2; m.userData.isLamp = true; lampMats.add(m); o.castShadow = false; }
@@ -656,12 +672,12 @@ if (GEMELO) try {
   luzWeb.glow = new THREE.SpriteMaterial({ map: radial([[0, 1], [0.12, 0.85], [0.35, 0.25], [1, 0]]), blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, opacity: 0.45, toneMapped: false });
   luzWeb.core = new THREE.MeshBasicMaterial({ color: new THREE.Color(1.0, 0.86, 0.66).multiplyScalar(6), toneMapped: false, side: THREE.DoubleSide });
   luzWeb.beam = new THREE.ShaderMaterial({
-    uniforms: { uOp: { value: 0.05 }, uCol: { value: new THREE.Color(1.0, 0.84, 0.62) } },
-    vertexShader: 'varying vec3 vN; varying vec3 vV; varying float vY; void main(){ vec4 mv = modelViewMatrix * vec4(position,1.0); vN = normalize(normalMatrix*normal); vV = normalize(-mv.xyz); vY = uv.y; gl_Position = projectionMatrix*mv; }',
-    fragmentShader: 'uniform float uOp; uniform vec3 uCol; varying vec3 vN; varying vec3 vV; varying float vY; void main(){ float edge = pow(abs(dot(normalize(vN), normalize(vV))), 3.0); float fall = pow(vY, 1.6) * (1.0 - smoothstep(0.92, 1.0, vY)) + smoothstep(0.85, 1.0, vY) * 0.0; gl_FragColor = vec4(uCol * edge * fall * uOp, 1.0); }',
+    uniforms: { uOp: { value: 0.035 }, uCol: { value: new THREE.Color(1.0, 0.84, 0.62) } },
+    vertexShader: 'varying vec3 vN; varying vec3 vV; varying float vY; varying float vD; void main(){ vec4 mv = modelViewMatrix * vec4(position,1.0); vN = normalize(normalMatrix*normal); vV = normalize(-mv.xyz); vD = length(mv.xyz); vY = uv.y; gl_Position = projectionMatrix*mv; }',
+    fragmentShader: 'uniform float uOp; uniform vec3 uCol; varying vec3 vN; varying vec3 vV; varying float vY; varying float vD; void main(){ float near = smoothstep(1.2, 3.0, vD); float edge = pow(abs(dot(normalize(vN), normalize(vV))), 3.0); float fall = pow(vY, 1.6) * (1.0 - smoothstep(0.92, 1.0, vY)) + smoothstep(0.85, 1.0, vY) * 0.0; gl_FragColor = vec4(uCol * edge * fall * near * uOp, 1.0); }',
     blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, side: THREE.DoubleSide, toneMapped: false,
   });
-  luzWeb.pool = addMat({ map: radial([[0, 0.8], [0.3, 0.5], [0.7, 0.12], [1, 0]]), opacity: 0.4, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -8 });
+  luzWeb.pool = addMat({ map: radial([[0, 0.8], [0.3, 0.5], [0.7, 0.12], [1, 0]]), opacity: 0.18, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -8 });
   const grp = new THREE.Group(); grp.name = 'luz_web'; scene.add(grp);
   const esBala = (x, y, z) => B.some((b) => Math.abs(b[0] - x) < 0.02 && Math.abs(b[2] - z) < 0.02 && Math.abs(b[1] - y) < 0.02);
   // tiras y luminarias de muebles: resplandor (las balas de cielo se tratan aparte)
@@ -686,7 +702,7 @@ if (GEMELO) try {
   function add3(m, x, y, z) { m.position.set(x, y, z); grp.add(m); return m; }
   console.log('Luz web:', B.length, 'balas con haz y charco,', L.length - B.length, 'luminarias de mueble');
 } catch (e) { console.warn('Luz web no cargada', e); }
-window.setLuzWeb = (night) => { if (luzWeb.glow) { luzWeb.glow.opacity = night ? 0.8 : 0.45; luzWeb.beam.uniforms.uOp.value = night ? 0.09 : 0.05; luzWeb.pool.opacity = night ? 0.55 : 0.32; } };
+window.setLuzWeb = (night) => { if (luzWeb.glow) { luzWeb.glow.opacity = night ? 0.8 : 0.45; luzWeb.beam.uniforms.uOp.value = night ? 0.06 : 0.035; luzWeb.pool.opacity = night ? 0.32 : 0.18; } };
 
 const box = new THREE.Box3().setFromObject(model);
 sun.position.set(box.min.x - 15, 28, box.max.z + 18);
@@ -979,6 +995,7 @@ views.forEach((v, k) => {
 $('prev').onclick = () => { setMode('tour'); go(cur - 1); };
 $('next').onclick = () => { setMode('tour'); go(cur + 1); };
 const qs = new URLSearchParams(location.search);
+if (qs.has("debug")) window.__dbg = { scene, camera, THREE };
 go(Math.max(0, (+qs.get('v') || 1) - 1), true);
 if (qs.has('noche')) setNight(true);
 // cámara libre para revisión: ?cam=x,y,z,tx,ty,tz
