@@ -214,10 +214,11 @@ function bakeify(m) {
       .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n#ifdef USE_COLOR\n  totalEmissiveRadiance += diffuseColor.rgb * pow(vColor.rgb, vec3(2.2)) * uBakeK;\n#endif\n  totalEmissiveRadiance += diffuseColor.rgb * uCeil * smoothstep(0.4, 0.9, -inverseTransformDirection(normal, viewMatrix).y);')
       .replace('vec3 totalDiffuse = reflectedLight.directDiffuse + reflectedLight.indirectDiffuse;', 'vec3 totalDiffuse = vec3(0.0);');
   };
-  const soft = /sin[_ ]?traba|stripe/i.test(m.name) ? 0.55 : 0.0;
+  const nubes = /sobre[_ ]?las[_ ]?nubes/i.test(m.name); // pintura del cielo raso: luz pareja (sin triángulos oscuros alrededor de los huecos)
+  const soft = /sin[_ ]?traba|stripe/i.test(m.name) ? 0.55 : nubes ? 0.35 : 0.0;
   const prev = m.onBeforeCompile;
-  m.onBeforeCompile = (sh, r) => { prev(sh, r); sh.fragmentShader = sh.fragmentShader.replace('pow(vColor.rgb, vec3(2.2))', 'mix(pow(vColor.rgb, vec3(2.2)), vec3(dot(pow(vColor.rgb, vec3(2.2)), vec3(0.333))) * 0.0 + vec3(0.32), ' + soft.toFixed(2) + ')'); };
-  m.customProgramCacheKey = () => 'baked' + soft;
+  m.onBeforeCompile = (sh, r) => { prev(sh, r); if (nubes) sh.fragmentShader = sh.fragmentShader.replace('smoothstep(0.4, 0.9, -inverseTransformDirection(normal, viewMatrix).y)', 'smoothstep(0.15, 0.45, abs(inverseTransformDirection(normal, viewMatrix).y))'); sh.fragmentShader = sh.fragmentShader.replace('pow(vColor.rgb, vec3(2.2))', 'mix(pow(vColor.rgb, vec3(2.2)), vec3(dot(pow(vColor.rgb, vec3(2.2)), vec3(0.333))) * 0.0 + vec3(0.32), ' + soft.toFixed(2) + ')'); };
+  m.customProgramCacheKey = () => 'baked' + soft + nubes;
   m.needsUpdate = true;
   BAKED.mats.add(m);
   return m;
@@ -270,6 +271,7 @@ model.traverse((o) => {
       if (false && m.isMeshPhysicalMaterial) { m.transmission = 1; m.ior = 1.52; m.thickness = 0.008; m.transparent = false; m.opacity = 1; m.specularIntensity = 1; m.color.set(0xf2f6f5); }
       else { m.transparent = true; m.opacity = 0.14; m.depthWrite = false; if (m.isMeshPhysicalMaterial) { m.transmission = 0; m.clearcoat = 1; m.clearcoatRoughness = 0.02; } }
     }
+    if (/corte[_ ]?luces/i.test(m.name)) { m.color = new THREE.Color(0xd8d4cc); m.map = null; m.emissive = new THREE.Color(0x8a857c); m.emissiveIntensity = 1; m.needsUpdate = true; }
     if (/luz/i.test(m.name) && !/corte/i.test(m.name)) { m.emissive = new THREE.Color(0xffd4a0); m.emissiveIntensity = 2; m.userData.isLamp = true; lampMats.add(m); o.castShadow = false; }
     if (/corte[_ ]luces/i.test(m.name)) { o.visible = false; }
     if (/arbol_hojas|leaves/i.test(m.name)) { m.alphaTest = 0.5; m.transparent = false; m.side = THREE.DoubleSide; }
@@ -653,7 +655,12 @@ if (GEMELO) try {
   const addMat = (o) => Object.assign(new THREE.MeshBasicMaterial({ blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, toneMapped: false, side: THREE.DoubleSide }), o);
   luzWeb.glow = new THREE.SpriteMaterial({ map: radial([[0, 1], [0.12, 0.85], [0.35, 0.25], [1, 0]]), blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, opacity: 0.45, toneMapped: false });
   luzWeb.core = new THREE.MeshBasicMaterial({ color: new THREE.Color(1.0, 0.86, 0.66).multiplyScalar(6), toneMapped: false, side: THREE.DoubleSide });
-  luzWeb.beam = addMat({ map: vert, opacity: 0.03 });
+  luzWeb.beam = new THREE.ShaderMaterial({
+    uniforms: { uOp: { value: 0.05 }, uCol: { value: new THREE.Color(1.0, 0.84, 0.62) } },
+    vertexShader: 'varying vec3 vN; varying vec3 vV; varying float vY; void main(){ vec4 mv = modelViewMatrix * vec4(position,1.0); vN = normalize(normalMatrix*normal); vV = normalize(-mv.xyz); vY = uv.y; gl_Position = projectionMatrix*mv; }',
+    fragmentShader: 'uniform float uOp; uniform vec3 uCol; varying vec3 vN; varying vec3 vV; varying float vY; void main(){ float edge = pow(abs(dot(normalize(vN), normalize(vV))), 3.0); float fall = pow(vY, 1.6) * (1.0 - smoothstep(0.92, 1.0, vY)) + smoothstep(0.85, 1.0, vY) * 0.0; gl_FragColor = vec4(uCol * edge * fall * uOp, 1.0); }',
+    blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, side: THREE.DoubleSide, toneMapped: false,
+  });
   luzWeb.pool = addMat({ map: radial([[0, 0.8], [0.3, 0.5], [0.7, 0.12], [1, 0]]), opacity: 0.4, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -8 });
   const grp = new THREE.Group(); grp.name = 'luz_web'; scene.add(grp);
   const esBala = (x, y, z) => B.some((b) => Math.abs(b[0] - x) < 0.02 && Math.abs(b[2] - z) < 0.02 && Math.abs(b[1] - y) < 0.02);
@@ -673,13 +680,13 @@ if (GEMELO) try {
     const s = new THREE.Sprite(luzWeb.glow); s.position.set(x, y - 0.03, z); s.scale.set(0.12, 0.12, 1); grp.add(s);
     if (ys == null) continue;
     const h = y - ys, r = 0.04 + h * ang;
-    const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.04, r, h, 28, 1, true), luzWeb.beam); add3(beam, x, ys + h / 2, z); beam.renderOrder = 4;
-    const pool = new THREE.Mesh(poolGeo, luzWeb.pool); add3(pool, x, ys + 0.003, z); pool.scale.set(r * 2.4, 1, r * 2.4); pool.renderOrder = 3;
+    const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.05, r * 1.25, h, 32, 1, true), luzWeb.beam); add3(beam, x, ys + h / 2, z); beam.renderOrder = 4;
+    const pool = new THREE.Mesh(poolGeo, luzWeb.pool); add3(pool, x, ys + 0.003, z); pool.scale.set(r * 3.2, 1, r * 3.2); pool.renderOrder = 3;
   }
   function add3(m, x, y, z) { m.position.set(x, y, z); grp.add(m); return m; }
   console.log('Luz web:', B.length, 'balas con haz y charco,', L.length - B.length, 'luminarias de mueble');
 } catch (e) { console.warn('Luz web no cargada', e); }
-window.setLuzWeb = (night) => { if (luzWeb.glow) { luzWeb.glow.opacity = night ? 0.8 : 0.45; luzWeb.beam.opacity = night ? 0.06 : 0.03; luzWeb.pool.opacity = night ? 0.55 : 0.32; } };
+window.setLuzWeb = (night) => { if (luzWeb.glow) { luzWeb.glow.opacity = night ? 0.8 : 0.45; luzWeb.beam.uniforms.uOp.value = night ? 0.09 : 0.05; luzWeb.pool.opacity = night ? 0.55 : 0.32; } };
 
 const box = new THREE.Box3().setFromObject(model);
 sun.position.set(box.min.x - 15, 28, box.max.z + 18);
