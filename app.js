@@ -776,8 +776,11 @@ sun.position.set(box.min.x - 15, 28, box.max.z + 18);
 sun.target.position.copy(box.getCenter(new THREE.Vector3()));
 
 if (GEMELO && $('modeDeco')) { $('modeDeco').hidden = false; $('modeDeco').onclick = () => { deco.visible = !deco.visible; if (window.gente) window.gente.visible = deco.visible; $('modeDeco').classList.toggle('on', deco.visible); }; }
+// Compilar los sombreadores ANTES de quitar la pantalla de carga (si no, se congela ~20 s en "100 %")
+$('loadtxt').textContent = 'Preparando la escena…';
+try { await renderer.compileAsync(scene, camera); } catch (e) { console.warn('compileAsync', e); }
 $('loadtxt').textContent = 'Listo';
-$('loader').classList.add('done');
+window.__primerCuadro = () => { $('loader').classList.add('done'); window.__primerCuadro = null; };
 
 /* ---------- look / move controller ---------- */
 let yaw = 0, pitch = 0, yawT = 0, pitchT = 0;
@@ -1492,6 +1495,7 @@ renderer.setAnimationLoop(() => {
   const useComposer = true; // siempre con etalonaje (filtros tipo render de arquitectura)
   if (useComposer) {
     composer.render();
+    if (window.__primerCuadro) requestAnimationFrame(() => window.__primerCuadro && window.__primerCuadro());
   } else {
     renderer.render(scene, camera);
   }
